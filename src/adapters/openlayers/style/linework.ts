@@ -1449,13 +1449,13 @@ function appendCapCutout(
 function inlineTextHalfWidth(spec: InlinePathTextSpec, measureText: LineworkTextMeasurer): number {
   const measuredWidth = safeMeasuredWidth(measureText(inlineTextFont(spec), spec.text), spec.fontSize, spec.text);
   const backgroundPadding = spec.backgroundFill === undefined ? 0 : (spec.backgroundPadding ?? 0);
-  const outlineWidth = spec.stroke?.width ?? 0;
+  const outlineWidth = spec.stroke === undefined ? 0 : (spec.stroke.width ?? 1);
   return measuredWidth / 2 + backgroundPadding + outlineWidth / 2 + spec.gapPadding;
 }
 
 function inlineTextViewportOutset(spec: InlinePathTextSpec, measureText: LineworkTextMeasurer): number {
   const backgroundPadding = spec.backgroundFill === undefined ? 0 : (spec.backgroundPadding ?? 0);
-  const outlineWidth = spec.stroke?.width ?? 0;
+  const outlineWidth = spec.stroke === undefined ? 0 : (spec.stroke.width ?? 1);
   const halfWidth = inlineTextHalfWidth(spec, measureText);
   const halfHeight = spec.fontSize / 2 + backgroundPadding + outlineWidth / 2;
   return Math.hypot(halfWidth, halfHeight);

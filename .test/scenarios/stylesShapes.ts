@@ -723,7 +723,7 @@ function createDetailBoard(earth: Earth): void {
     offset: [48, 0],
     displacement: [12, -8],
     scale: [1.15, 0.95],
-    rotation: 0.15,
+    rotation: 8.6,
     rotateWithView: false,
     anchor: [0.5, 1],
     anchorOrigin: 'top-left',
@@ -791,7 +791,7 @@ function createDetailBoard(earth: Earth): void {
     rotateWithView: false,
     overflow: true,
     placement: 'line',
-    maxAngle: Math.PI / 3,
+    maxAngle: 60,
     repeat: 260,
     justify: 'center',
     keepUpright: true

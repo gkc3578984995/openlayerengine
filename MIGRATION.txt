@@ -792,6 +792,8 @@ curve-polyline
 文本气泡、文字标注框或旧业务 Label 若需要“框体 + 尾巴 + 居中文字”的原子对象，可迁移为 `callout`。它不是普通 `controlPoints` Shape：
 
 ```ts
+import { lineStyles } from '@vrsim/earth-engine-ol';
+
 const callout = earth.elements.add({
   geometry: {
     type: 'callout',

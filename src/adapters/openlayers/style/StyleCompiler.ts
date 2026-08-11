@@ -24,7 +24,6 @@ import {
   createLineworkPresentationPool,
   lineworkDependencies,
   type CompiledLineworkStylePool,
-  type LineworkStylePartition,
   type LineworkTextMeasurer
 } from './linework.js';
 import type { PathViewport } from './pathLayout.js';
@@ -413,7 +412,7 @@ export class StyleCompiler {
             measureText: this.#measureTextWidth,
             viewport
           },
-          partition as LineworkStylePartition
+          partition
         )
       );
     }
@@ -478,7 +477,7 @@ export class StyleCompiler {
       label,
       decorations,
       linework,
-      activeStyles: [...baseStyles, ...(linework?.resolve(geometry, resolution, viewRotation) ?? [])]
+      activeStyles: []
     };
   }
 }
@@ -763,10 +762,12 @@ function updatePresentationPool(
   updatePresentationLabelStyle(pool.label, geometry, spec.text);
 
   const active = pool.activeStyles;
-  active.length = pool.baseStyles.length;
-  for (let index = 0; index < pool.baseStyles.length; index += 1) active[index] = pool.baseStyles[index];
+  active.length = 0;
+  const labelStyle = pool.label?.style;
+  for (const style of pool.baseStyles) {
+    if (style !== labelStyle) active.push(style);
+  }
   const inheritedColor = lastExplicitStrokeColor(spec.strokes);
-  if (pool.linework !== undefined) active.push(...pool.linework.resolve(geometry, resolution, viewRotation, viewport, pathReveal));
   for (const decorationPool of pool.decorations) {
     const arrows = extracted?.type === 'LineString' || extracted?.type === 'MultiLineString' ? placeArrows(paths, decorationPool.decoration, resolution) : [];
     while (decorationPool.slots.length < arrows.length) {
@@ -778,6 +779,8 @@ function updatePresentationPool(
       active.push(slot.style);
     }
   }
+  if (pool.linework !== undefined) active.push(...pool.linework.resolve(geometry, resolution, viewRotation, viewport, pathReveal));
+  if (labelStyle !== undefined) active.push(labelStyle);
 }
 
 /** Callout 动画帧只更新现有 Stroke 的长度量，保持 Style 池身份稳定。 */

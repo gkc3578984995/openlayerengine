@@ -109,6 +109,18 @@ describe('Callout ShapeDefinition', () => {
     expect(innerLayout.size).toEqual([68, 38]);
     expect(inner.linework?.casing).toEqual({ color: '#ffff00', type: 'inner', width: 8 });
     expect(inner.linework?.tracks[0]).toMatchObject({ offset: 0, stroke: { width: 2 } });
+
+    const initial: ShapeState<'callout'> = { ...draft(), size: [120, 80] };
+    const eastTarget = context.toCoordinate([80, -50], initial.center);
+    const resizeInner: StyleSpec = {
+      ...base,
+      ...lineStyles.polygon({ tracks: { mode: 'single', width: 2 }, casing: { color: '#ffff00', type: 'inner', width: 16 } })
+    };
+    const baseResized = calloutDefinition.presentation!.edit!.move(initial, 4, eastTarget, base, context);
+    const innerResized = calloutDefinition.presentation!.edit!.move(initial, 4, eastTarget, resizeInner, context);
+    expect(baseResized.size).toEqual([40, 40]);
+    expect(innerResized.size).toEqual([44, 134]);
+    expect(innerResized.size[0]).toBeGreaterThan(baseResized.size[0]);
   });
 
   it('materializes one immutable reference resolution with explicit, previous-state and current-view precedence', () => {

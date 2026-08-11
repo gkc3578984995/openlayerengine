@@ -716,8 +716,14 @@ describe('StyleCompiler', () => {
     const presentation = compiler.compilePresentation(spec, feature);
     const first = presentation.resolve(feature, 1);
     const firstTrack = first.find((item) => item.getStroke()?.getColor() === '#112233');
+    const firstTrackIndex = first.findIndex((item) => item === firstTrack);
+    const inlineTextIndex = first.findIndex((item) => item.getText()?.getText() === '边线');
+    const centeredTextIndex = first.findIndex((item) => item.getText()?.getText() === 'wrapped\nlabel');
     const firstRevision = presentation.revision;
     expect(firstTrack?.getStroke()?.getWidth()).toBe(4);
+    expect(firstTrackIndex).toBeGreaterThanOrEqual(0);
+    expect(inlineTextIndex).toBeGreaterThan(firstTrackIndex);
+    expect(centeredTextIndex).toBeGreaterThan(inlineTextIndex);
     expect(presentation.resolve(feature, 1).find((item) => item.getStroke()?.getColor() === '#112233')).toBe(firstTrack);
     expect(presentation.revision).toBe(firstRevision);
 

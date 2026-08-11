@@ -198,6 +198,16 @@ describe('DrawSession', () => {
       })
     ).toThrow('placement must be point');
     expect(linePlacement.port.spec).toBeUndefined();
+
+    const openLinework = setup();
+    expect(() =>
+      openLinework.service.start({
+        type: 'callout',
+        layerId: 'draw-layer',
+        style: { ...lineStyles.polyline(), text: { text: 'Callout' } }
+      })
+    ).toThrow(InvalidArgumentError);
+    expect(openLinework.port.spec).toBeUndefined();
   });
 
   it('shows the legacy Draw guidance at the pointer, updates history hints, and releases the tooltip with the session', () => {
@@ -278,8 +288,11 @@ describe('DrawSession', () => {
   it('draws Callout from anchor to center, previews wrapped text, and commits an automatic positive size after the second click', async () => {
     const { port, service, store } = setup();
     const calloutStyle = {
+      ...lineStyles.polygon({
+        casing: { color: '#ffff00', type: 'center', width: 2 },
+        decoration: { type: 'inline-text', text: '边线' }
+      }),
       fill: { type: 'solid', color: '#ffffff' },
-      strokes: [{ color: '#222222', width: 2 }],
       text: { text: '测试 Callout 自动换行', maxWidth: 80, padding: [8, 12, 8, 12] }
     } satisfies ElementStyleState;
     const session = service.start({ type: 'callout', layerId: 'draw-layer', style: calloutStyle, limit: 1 });

@@ -485,6 +485,7 @@ describe('StyleCompiler linework', () => {
             fontWeight: 'normal',
             fontStyle: 'normal',
             fill: { type: 'solid', color: '#000000' },
+            stroke: { color: '#ffffff' },
             gapPadding: 2
           }
         }
@@ -497,13 +498,13 @@ describe('StyleCompiler linework', () => {
     expect((trackStyles[0].getGeometry() as LineString).getCoordinates()).toEqual([
       [0, 0],
       [10, 0],
-      [10, 4]
+      [10, 3.5]
     ]);
     expect((trackStyles[1].getGeometry() as LineString).getCoordinates()).toEqual([
-      [10, 16],
+      [10, 16.5],
       [10, 30]
     ]);
-    expect(trackStyles[1].getStroke()?.getLineDashOffset()).toBe(-25);
+    expect(trackStyles[1].getStroke()?.getLineDashOffset()).toBe(-25.5);
 
     const textStyle = styles.find((style) => style.getGeometry() instanceof Point && style.getText() !== null);
     expect((textStyle?.getGeometry() as Point).getCoordinates()).toEqual([10, 10]);

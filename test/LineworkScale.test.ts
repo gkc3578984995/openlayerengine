@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { scaleLineworkSpec } from '../src/adapters/openlayers/style/scaleLinework.js';
+import { InvalidArgumentError } from '../src/core/errors.js';
 import type { LineworkSpec } from '../src/core/style/types.js';
 
 describe('Callout Linework visual scale', () => {
@@ -91,5 +92,29 @@ describe('Callout Linework visual scale', () => {
     expect(source.tracks[0]).toMatchObject({ offset: -3, stroke: { width: 2, lineDash: [8, 6], lineDashOffset: -1 } });
     expect(source.inlineText).toMatchObject({ fontSize: 12, backgroundPadding: 2, gapPadding: 6 });
     expect(scaleLineworkSpec(source, 1)).toBe(source);
+  });
+
+  it('scales implicit one-pixel Stroke widths and rejects invalid or overflowing scales', () => {
+    const source: LineworkSpec = {
+      tracks: [{ offset: 0, stroke: { color: '#000000' } }],
+      caps: {
+        start: {
+          glyph: { primitives: [{ type: 'segment', from: [0, 0], to: [2, 0], stroke: { color: '#000000' } }] }
+        }
+      }
+    };
+
+    const scaled = scaleLineworkSpec(source, 0.5);
+    expect(scaled.tracks[0]?.stroke.width).toBe(0.5);
+    const primitive = scaled.caps?.start?.glyph.primitives[0];
+    expect(primitive?.type).toBe('segment');
+    if (primitive?.type !== 'segment') throw new Error('missing segment fixture');
+    expect(primitive.stroke.width).toBe(0.5);
+    expect(source.tracks[0]?.stroke.width).toBeUndefined();
+
+    for (const scale of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => scaleLineworkSpec(source, scale)).toThrow(InvalidArgumentError);
+    }
+    expect(() => scaleLineworkSpec({ tracks: [{ offset: Number.MAX_VALUE, stroke: {} }] }, 2)).toThrow(InvalidArgumentError);
   });
 });

@@ -42,7 +42,7 @@ function scaleTrack(track: PathTrackSpec, visualScale: number): PathTrackSpec {
 function scaleTrackStroke(stroke: PathTrackStrokeSpec, visualScale: number): PathTrackStrokeSpec {
   return {
     ...stroke,
-    ...(stroke.width === undefined ? {} : { width: scaleValue(stroke.width, visualScale) }),
+    width: scaleValue(stroke.width ?? 1, visualScale),
     ...(stroke.lineDash === undefined ? {} : { lineDash: stroke.lineDash.map((value) => scaleValue(value, visualScale)) }),
     ...(stroke.lineDashOffset === undefined ? {} : { lineDashOffset: scaleValue(stroke.lineDashOffset, visualScale) })
   };
@@ -51,7 +51,7 @@ function scaleTrackStroke(stroke: PathTrackStrokeSpec, visualScale: number): Pat
 function scaleGlyphStroke(stroke: PathGlyphStrokeSpec, visualScale: number): PathGlyphStrokeSpec {
   return {
     ...stroke,
-    ...(stroke.width === undefined ? {} : { width: scaleValue(stroke.width, visualScale) })
+    width: scaleValue(stroke.width ?? 1, visualScale)
   };
 }
 

@@ -51,7 +51,7 @@ const valueRows = [
 const calloutModeRows = [
   {
     mode: "省略 / 'map'",
-    behavior: '默认模式；框体、尾巴、文字、padding、普通描边与 Linework 全部长量按地图分辨率同比缩放，地图空间尺度保持稳定',
+    behavior: '默认模式；框体、尾巴、文字、padding、普通描边与 Linework 全部长度量按地图分辨率同比缩放，地图空间尺度保持稳定',
     state: '不改写 size 或 referenceResolution'
   },
   {
