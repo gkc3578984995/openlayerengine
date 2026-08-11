@@ -430,7 +430,7 @@ closed-curve-polygon, sector, lune-polygon, lune-polyline, curve-polyline
 
 V2 暂不提供公共 Shape 注册入口。高级 OpenLayers 样式可通过 `{ nativeStyle: olStyle }` 传入，但不能再使用 `styles.patch()` 做结构化字段更新。
 
-Callout 使用投影坐标保存定位点与文本框中心，使用 `referenceResolution` 下的逻辑 CSS 像素保存框体尺寸；顶层 `fill` / `strokes` 绘制框体和尾巴，`text` 绘制居中文字：
+Callout 使用投影坐标保存定位点与文本框中心，使用 `referenceResolution` 下的逻辑 CSS 像素保存框体尺寸；顶层 `fill` 填充框体和尾巴，边框可使用 `strokes` 或闭合 `linework`，`text` 绘制居中文字：
 
 ```ts
 const callout = earth.elements.add({
@@ -442,7 +442,11 @@ const callout = earth.elements.add({
   },
   style: {
     callout: { sizeMode: 'map' }, // 默认值；改为 'screen' 可固定屏幕尺寸
-    strokes: [{ color: '#2563eb', width: 3 }],
+    ...lineStyles.polygon({
+      color: '#2563eb',
+      tracks: { mode: 'double', patterns: ['solid', 'dashed'], width: 2 },
+      casing: { color: '#93c5fd', type: 'center', width: 2 }
+    }),
     fill: { type: 'solid', color: 'rgba(239, 246, 255, 0.96)' },
     text: {
       text: '文本会在框体内自动换行',
@@ -456,11 +460,11 @@ const callout = earth.elements.add({
 
 `TextSpec.maxWidth` 是两点 Draw 自动计算初始内容宽度的上限，单位为 CSS 像素，省略时为 240px。显式换行会保留；中文与超长 token 可按 grapheme 断行，普通英文优先按 word 换行。换行结果只属于展示，不会覆盖 `style.text.text`。直接通过 `elements.add()` 创建时，`size` 应为正有限值；`referenceResolution` 通常省略，引擎会在写入 Store 前从当前 View 捕获一次。更新已有 Callout 时省略该字段会保留原值，复制、历史和快照也不会重写它。
 
-`StyleSpec.callout.sizeMode` 省略时默认为 `'map'`：框体、尾巴、文字、padding 与描边按同一倍率随地图缩放，地图空间尺度保持稳定。设置为 `'screen'` 时，完整 Callout 保持固定 CSS 像素尺寸。尺寸模式只属于 Style，切换不会修改 `size`、`referenceResolution`、`anchor` 或 `center`。
+`StyleSpec.callout.sizeMode` 省略时默认为 `'map'`：框体、尾巴、文字、padding、普通描边与 Linework 的全部长度量按同一倍率随地图缩放，地图空间尺度保持稳定。设置为 `'screen'` 时，完整 Callout 保持固定 CSS 像素尺寸。尺寸模式只属于 Style，切换不会修改 `size`、`referenceResolution`、`anchor` 或 `center`。
 
-Callout 的文字固定在框体中心并保持屏幕正向，不接受 `placement: 'line'`、非零 offset、文字 rotation、`rotateWithView: true` 或 `text.backgroundFill/backgroundStroke`；scale 只能省略或使用数值 `1`。框体背景和边框使用顶层 `fill/strokes`。尾巴会根据 `anchor` 自动切换上、右、下、左边，`anchor` 位于框内时隐藏。
+Callout 的文字固定在框体中心并保持屏幕正向，不接受 `placement: 'line'`、非零 offset、文字 rotation、`rotateWithView: true` 或 `text.backgroundFill/backgroundStroke`；scale 只能省略或使用数值 `1`。框体背景使用顶层 `fill`；边框可使用顶层 `strokes`，也可使用 `lineStyles.polygon()` 生成的闭合 `linework`，二者互斥。Linework 沿框体与可见尾巴组成的最终外环绘制，开放 `linework` 和 caps 不兼容；它的 `inlineText` 沿该周长布局，不替代必需的顶层居中文字。尾巴会根据 `anchor` 自动切换上、右、下、左边，`anchor` 位于框内时隐藏。
 
-持久 Callout 的文字由引擎放在独立的内部展示层。地图连续缩放或旋转时，该文字层会暂时隐藏，框体复用 OpenLayers 的缓存；View 稳定后只按最终分辨率重新排版一次，并在下一帧恢复文字。这样不会要求所有业务 VectorLayer 在交互期间持续重建，也不会隐藏同层普通图形或普通 `StyleSpec.text`。纯中心平移不会触发文字门控；Draw、Edit、Transform 等少量临时预览仍实时刷新。
+持久 Callout 的居中文字与 `linework.inlineText` 由引擎放在独立的内部展示层。地图连续缩放或旋转时，该文字层会暂时隐藏，框体和 Linework paint 复用 OpenLayers 的缓存；View 稳定后只按最终分辨率重新排版一次，并在下一帧恢复文字。这样不会要求所有业务 VectorLayer 在交互期间持续重建，也不会隐藏同层普通图形或普通 `StyleSpec.text`。纯中心平移不会触发文字门控；Draw、Edit、Transform 等少量临时预览仍实时刷新。
 
 ## 6. Draw 与 Edit
 

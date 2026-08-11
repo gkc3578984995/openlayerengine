@@ -315,7 +315,7 @@ export interface InlinePathTextSpec {
   gapPadding: number;
 }
 
-/** 路径线饰作用于开放路径或 Polygon 闭合外环的策略。 */
+/** 路径线饰作用于开放路径或闭合展示外环的策略。 */
 export type PathContourPolicySpec =
   | {
       /** 固定为开放路径。 */
@@ -396,7 +396,7 @@ export interface StyleSpec {
   text?: TextSpec;
   /** 沿线显示的箭头等附加内容。 */
   decorations?: ArrowDecorationSpec[];
-  /** 沿开放路径或 Polygon 外环渲染的高级路径线饰。 */
+  /** 沿开放路径或闭合展示外环渲染的高级路径线饰。 */
   linework?: LineworkSpec;
   /** Callout 框体的专属呈现策略。 */
   callout?: CalloutStyleSpec;

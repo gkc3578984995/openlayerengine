@@ -150,18 +150,21 @@ const runtimeApi = ['stylePresets'] as const;
           <RouterLink class="doc-link" to="/components/elements/linework#factory-options">lineStyles 的 casing 选项</RouterLink>，无需复制 Geometry 或创建第二个
           Element。
         </p>
-        <el-alert type="info" :closable="false" show-icon title="Callout 使用结构化 fill / strokes / text / callout">
-          顶层 <ApiReference kind="property" to="#api-style-fill">fill</ApiReference> 与
-          <ApiReference kind="property" to="#api-style-strokes">strokes</ApiReference> 同时绘制文本框和尾巴；
+        <el-alert type="info" :closable="false" show-icon title="Callout 使用结构化 fill / 边框 / text / callout">
+          顶层 <ApiReference kind="property" to="#api-style-fill">fill</ApiReference> 填充文本框和尾巴；边框可使用
+          <ApiReference kind="property" to="#api-style-strokes">strokes</ApiReference>，或使用
+          <RouterLink class="doc-link" to="/components/elements/linework#shape-compatibility">lineStyles.polygon() 生成的闭合 linework</RouterLink>
+          沿完整框体与尾巴外环绘制，二者不能同时存在。
           <ApiReference kind="property" to="#api-style-text">text</ApiReference> 绘制框体中心文字。
           <ApiReference kind="property" to="#api-style-callout">callout</ApiReference> 的 <code>sizeMode</code> 省略时默认为
-          <code>'map'</code>，使框体、尾巴、文字、padding 和描边按同一倍率随地图缩放；设为 <code>'screen'</code> 则固定屏幕尺寸。切换只更新 Style，不改写 Shape
-          的 <code>size</code> 或 <code>referenceResolution</code>。完整状态和运动门控语义见
+          <code>'map'</code>，使框体、尾巴、文字、padding、普通描边和 Linework 的全部长度量按同一倍率随地图缩放；设为
+          <code>'screen'</code> 则固定屏幕尺寸。切换只更新 Style，不改写 Shape 的 <code>size</code> 或
+          <code>referenceResolution</code>。完整状态和运动门控语义见
           <RouterLink class="doc-link" to="/components/elements/shapes#callout-sizing">Callout 尺寸模式</RouterLink>。
           <ApiReference kind="property" to="/api/types#api-type-text-spec-property-max-width">TextSpec.maxWidth</ApiReference>
           是两点 Draw 自动计算初始内容宽度的 CSS px 上限，省略时使用 240px；编辑框体宽度后会按当前框宽重新换行。为保持文字居中、屏幕正向且不越界，Callout
-          不接受沿线 placement、文字 offset、旋转、随 View 旋转或文字背景；scale 只能省略或使用数值 <code>1</code>。背景与边框应继续使用顶层
-          <code>fill / strokes</code>。
+          不接受沿线 placement、文字 offset、旋转、随 View 旋转或文字背景；scale 只能省略或使用数值 <code>1</code>。Linework 的
+          <code>inlineText</code> 是沿边框周长显示的另一类文字，不替代顶层居中文字；持久展示时两类文字都由 companion 文字层承载。
         </el-alert>
       </section>
 

@@ -11,6 +11,7 @@
 - 性质：公共样式契约、内置工厂与 OpenLayers 样式编译补充
 - 适用范围：StyleSpec、StyleService、StyleCompiler、FeatureBinding、Draw、Edit、Transform、Animation presentation、命中、视觉范围与用户文档
 - 补充：2026-07-13-v2-element-kernel-architecture-design.md
+- 补充：2026-08-11-v2-callout-linework-compatibility-design.md
 - 关联：2026-07-16-v2-interaction-visual-design.md
 - 关联：2026-07-17-v2-animation-effect-kernel-design.md
 

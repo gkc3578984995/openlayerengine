@@ -27,6 +27,7 @@ import {
   type LineworkTextMeasurer
 } from './linework.js';
 import type { PathViewport } from './pathLayout.js';
+import { scaleLineworkSpec } from './scaleLinework.js';
 
 /** 样式编译器的可选配置。 */
 export interface StyleCompilerOptions {
@@ -136,6 +137,7 @@ interface PresentationStylePool {
   readonly resolution: number;
   readonly viewRotation: number;
   readonly fontRevision: number;
+  readonly visualScale: number;
   readonly baseStyles: Style[];
   readonly label: PresentationLabelStyleSlot | undefined;
   readonly decorations: DecorationStylePool[];
@@ -282,6 +284,8 @@ export class StyleCompiler {
       const geometry = featureGeometry(feature);
       const maximumGeometryRevision = maximumGeometry === undefined ? undefined : callNumber(maximumGeometry, 'getRevision');
       const hasLabel = spec.text !== undefined && presentationLabel(geometry) !== undefined;
+      const visualScale = presentationLabel(geometry)?.visualScale ?? 1;
+      const lineworkVisualScale = spec.linework === undefined ? 1 : visualScale;
       if (
         pool === undefined ||
         pool.maximumGeometry !== maximumGeometry ||
@@ -289,6 +293,7 @@ export class StyleCompiler {
         pool.resolution !== normalizedResolution ||
         pool.viewRotation !== viewRotation ||
         pool.fontRevision !== fontRevision ||
+        pool.visualScale !== lineworkVisualScale ||
         (pool.label !== undefined) !== hasLabel
       ) {
         if (pool !== undefined) releasePresentationPool(pool);
@@ -302,7 +307,8 @@ export class StyleCompiler {
           needsDecorations,
           maximumGeometryRevision,
           fontRevision,
-          viewport
+          viewport,
+          lineworkVisualScale
         );
         revision += 1;
       }
@@ -385,16 +391,6 @@ export class StyleCompiler {
       );
     }
 
-    if (includeLabel && explicitLabel !== undefined && spec.text !== undefined) {
-      styles.push(
-        new Style({
-          geometry: new Point([...explicitLabel.coordinate]),
-          text: compileText(calloutTextSpec(spec.text, explicitLabel.text), inheritedColor, 0, this.#createCanvasContext, visualScale),
-          ...(spec.zIndex === undefined ? {} : { zIndex: spec.zIndex })
-        })
-      );
-    }
-
     if (includeBase && needsDecorations) {
       const linePaths = extracted?.type === 'LineString' || extracted?.type === 'MultiLineString' ? extracted.paths : [];
       for (const decoration of spec.decorations ?? []) {
@@ -403,16 +399,29 @@ export class StyleCompiler {
         }
       }
     }
-    if (includeBase && includeLinework && spec.linework !== undefined) {
-      const linework = partition === 'base' ? lineworkWithoutInlineText(spec.linework) : spec.linework;
+    if (includeLinework && spec.linework !== undefined && (partition !== 'label' || explicitLabel !== undefined)) {
+      const linework = scaleLineworkSpec(spec.linework, visualScale ?? 1);
       styles.push(
-        ...compileLineworkStyles(linework, {
-          geometry,
-          resolution,
-          viewRotation,
-          zIndex: spec.zIndex,
-          measureText: this.#measureTextWidth,
-          viewport
+        ...compileLineworkStyles(
+          linework,
+          {
+            geometry,
+            resolution,
+            viewRotation,
+            zIndex: spec.zIndex,
+            measureText: this.#measureTextWidth,
+            viewport
+          },
+          partition
+        )
+      );
+    }
+    if (includeLabel && explicitLabel !== undefined && spec.text !== undefined) {
+      styles.push(
+        new Style({
+          geometry: new Point([...explicitLabel.coordinate]),
+          text: compileText(calloutTextSpec(spec.text, explicitLabel.text), inheritedColor, 0, this.#createCanvasContext, visualScale),
+          ...(spec.zIndex === undefined ? {} : { zIndex: spec.zIndex })
         })
       );
     }
@@ -430,7 +439,8 @@ export class StyleCompiler {
     needsDecorations: boolean,
     maximumGeometryRevision: number | undefined,
     fontRevision: number,
-    viewport: PathViewport | undefined
+    viewport: PathViewport | undefined,
+    visualScale: number
   ): PresentationStylePool {
     const baseStyles = this.#compileStructured(spec, geometry, resolution, viewRotation, needsFitPaths, false, false);
     const label = presentationLabel(geometry) === undefined || spec.text === undefined ? undefined : presentationLabelStyleSlot(baseStyles);
@@ -445,10 +455,11 @@ export class StyleCompiler {
           return { decoration, slots };
         })
       : [];
+    const scaledLinework = spec.linework === undefined ? undefined : scaleLineworkSpec(spec.linework, visualScale);
     const linework =
-      spec.linework === undefined
+      scaledLinework === undefined
         ? undefined
-        : createLineworkPresentationPool(spec.linework, maximumGeometry, geometry, {
+        : createLineworkPresentationPool(scaledLinework, maximumGeometry, geometry, {
             resolution,
             viewRotation,
             zIndex: spec.zIndex,
@@ -461,11 +472,12 @@ export class StyleCompiler {
       resolution,
       viewRotation,
       fontRevision,
+      visualScale,
       baseStyles,
       label,
       decorations,
       linework,
-      activeStyles: [...baseStyles, ...(linework?.resolve(geometry, resolution, viewRotation) ?? [])]
+      activeStyles: []
     };
   }
 }
@@ -750,10 +762,12 @@ function updatePresentationPool(
   updatePresentationLabelStyle(pool.label, geometry, spec.text);
 
   const active = pool.activeStyles;
-  active.length = pool.baseStyles.length;
-  for (let index = 0; index < pool.baseStyles.length; index += 1) active[index] = pool.baseStyles[index];
+  active.length = 0;
+  const labelStyle = pool.label?.style;
+  for (const style of pool.baseStyles) {
+    if (style !== labelStyle) active.push(style);
+  }
   const inheritedColor = lastExplicitStrokeColor(spec.strokes);
-  if (pool.linework !== undefined) active.push(...pool.linework.resolve(geometry, resolution, viewRotation, viewport, pathReveal));
   for (const decorationPool of pool.decorations) {
     const arrows = extracted?.type === 'LineString' || extracted?.type === 'MultiLineString' ? placeArrows(paths, decorationPool.decoration, resolution) : [];
     while (decorationPool.slots.length < arrows.length) {
@@ -765,6 +779,8 @@ function updatePresentationPool(
       active.push(slot.style);
     }
   }
+  if (pool.linework !== undefined) active.push(...pool.linework.resolve(geometry, resolution, viewRotation, viewport, pathReveal));
+  if (labelStyle !== undefined) active.push(labelStyle);
 }
 
 /** Callout 动画帧只更新现有 Stroke 的长度量，保持 Style 池身份稳定。 */
@@ -1173,11 +1189,4 @@ function registerLineworkFont(spec: StyleSpec, register: (font: string) => void)
   const text = spec.linework?.inlineText;
   if (text === undefined) return;
   register(`${text.fontStyle} ${text.fontWeight} ${text.fontSize}px ${text.fontFamily}`);
-}
-
-/** 框体分区保留 linework 图形分支，但不把路径文字带入业务图层。 */
-function lineworkWithoutInlineText(linework: NonNullable<StyleSpec['linework']>): NonNullable<StyleSpec['linework']> {
-  const copy = { ...linework };
-  delete copy.inlineText;
-  return copy;
 }

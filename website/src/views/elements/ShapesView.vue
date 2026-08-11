@@ -51,12 +51,12 @@ const valueRows = [
 const calloutModeRows = [
   {
     mode: "省略 / 'map'",
-    behavior: '默认模式；框体、尾巴、文字、padding 与描边按地图分辨率同比缩放，地图空间尺度保持稳定',
+    behavior: '默认模式；框体、尾巴、文字、padding、普通描边与 Linework 全部长度量按地图分辨率同比缩放，地图空间尺度保持稳定',
     state: '不改写 size 或 referenceResolution'
   },
   {
     mode: "'screen'",
-    behavior: '框体、尾巴和文字保持固定 CSS 像素尺寸，不随地图层级改变视觉大小',
+    behavior: '框体、尾巴、文字、普通描边与 Linework 保持固定 CSS 像素尺寸，不随地图层级改变视觉大小',
     state: '只改变 Style，随时可无损切回 map'
   }
 ];
@@ -134,8 +134,9 @@ const runtimeApi = ['shapeTypes'] as const;
           <el-table-column prop="state" label="状态边界" min-width="240" />
         </el-table>
         <el-alert type="info" :closable="false" show-icon title="缩放或旋转期间只门控 Callout 文字">
-          持久 Callout 在连续缩放或旋转开始时暂时隐藏独立文字层；View 稳定后仅按最终分辨率重排一次，并在下一帧恢复。框体与尾巴继续复用 OpenLayers 缓存，普通业务
-          VectorLayer 不会因此开启持续刷新；纯平移不会触发文字门控。
+          持久 Callout 在连续缩放或旋转开始时暂时隐藏独立文字层，其中包括框体中心文字和可选的 <code>linework.inlineText</code>；View
+          稳定后仅按最终分辨率重排一次，并在下一帧恢复。框体、尾巴与 Linework paint 继续复用 OpenLayers 缓存，普通业务 VectorLayer
+          不会因此开启持续刷新；纯平移不会触发文字门控。
         </el-alert>
       </section>
 

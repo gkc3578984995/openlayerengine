@@ -8,6 +8,7 @@
 - 关联：2026-07-13-v2-element-kernel-architecture-design.md
 - 关联：2026-07-16-v2-interaction-visual-design.md
 - 修订：2026-07-21-v2-element-geometry-details-design.md
+- 补充：2026-08-11-v2-callout-linework-compatibility-design.md
 
 本文补充一个内置 `callout` Shape，并冻结它在 Draw、独立 Edit、Transform、样式、投影展示和 geometryDetails 中的契约。未被本文修改的 Element 状态真源、EngineContext 显式依赖、交互互斥、资源所有权、world-wrap 和全生命周期清理规则继续有效。
 

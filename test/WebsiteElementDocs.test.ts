@@ -241,6 +241,7 @@ describe('website Element documentation', () => {
 
     const factorySnippet = extractRegion(lineworkDemo, 'linework-factory');
     const applySnippet = extractRegion(lineworkDemo, 'linework-apply');
+    const calloutSnippet = extractRegion(stylesDemo, 'callout-style');
     expect(factorySnippet).toContain('lineStyles.polyline({');
     expect(factorySnippet).toContain('lineStyles.polygon({');
     expect(factorySnippet).toContain("{ mode: 'double', patterns: ['solid', 'dashed'], width: trackWidth.value }");
@@ -288,6 +289,12 @@ describe('website Element documentation', () => {
     expect(lineworkDemo).toContain('if (focus) earth.view.animateFlyTo');
     expect(stylesView).toContain('两套描边内核不能同时出现在一个 StyleSpec 中');
     expect(stylesView).toContain('lineStyles 的 casing 选项');
+    expect(stylesDemo).toContain('UnsupportedOperationError, lineStyles, stylePresets, useEarth');
+    expect(calloutSnippet).toContain('...lineStyles.polygon({');
+    expect(calloutSnippet).not.toContain('strokes:');
+    expect(lineworkView).toContain('lune-polygon、callout');
+    expect(lineworkView).toContain('框体与可见尾巴组成的最终闭合外环');
+    expect(stylesView).toContain('普通描边和 Linework 的全部长度量');
   });
 
   it('demonstrates the nativeStyle success, atomic failure and structured recovery loop', async () => {
