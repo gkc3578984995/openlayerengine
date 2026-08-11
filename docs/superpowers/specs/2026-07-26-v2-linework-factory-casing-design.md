@@ -7,6 +7,7 @@
 - 批准记录：用户确认保留 `linework`，简化 `lineStyles.polyline()` / `lineStyles.polygon()` 输入，并增加可配置轨道宽度与内侧、外侧、居中衬色
 - 阶段性补充（已由下条修订）：2026-07-26，用户反馈衬色不得干扰端帽显示；当时先要求 casing 避让端帽 footprint、前景轨道保持完整
 - 补充修订：2026-07-26，用户进一步确认宽轨端帽、沿线装饰和双轨间距必须随 `tracks.width` 正确布局；端帽锚点保持在真实起终点，foreground 与 casing 的可见 paint 都避让端帽 footprint
+- 补充修订：2026-08-11，用户确认 decoration glyph 的语义切口只作用于 foreground tracks；casing 对全部 decoration glyph 保持连续，仍避让端帽 footprint 与 `inline-text`
 - 补充：2026-07-17-v2-linework-style-factory-design.md
 - 关联：2026-07-18-v2-polygon-inner-ring-and-hole-design.md
 
@@ -189,7 +190,7 @@ delta = max(0, H - H0)
 scale = (R + delta) / R
 ```
 
-`tick`、`alternating-tick`、`double-tick`、`square` 与 `circle` 的局部坐标和 circle radius 按该比例整体缩放，stroke width、repeat spacing 与 cutout padding 不变。这样默认 2px 输出逐字段不变，宽轨下仍保留与基线相同的法向外露量。`center-cross`、`center-dot` 与 `center-dot-pair` 保持固定 glyph 尺寸，通过轨道切口宽度补偿保持可见；无轨道的 `slash` 不缩放。
+`tick`、`alternating-tick`、`double-tick`、`square` 与 `circle` 的局部坐标和 circle radius 按该比例整体缩放，stroke width、repeat spacing 与前景轨道 cutout padding 不变。这样默认 2px 输出逐字段不变，宽轨下仍保留与基线相同的法向外露量。`center-cross`、`center-dot` 与 `center-dot-pair` 保持固定 glyph 尺寸，通过前景轨道切口宽度补偿保持可见；无轨道的 `slash` 不缩放。任何 decoration glyph 产生的切口都不应用于 casing。
 
 设每条前景轨道 offset 为 `oi`、宽度为 `wi`，casing 单侧厚度为 `C`：
 
@@ -222,7 +223,7 @@ center -> offset = (minimumEdge + maximumEdge) / 2,
 ## 5. 绘制、命中与动画
 
 1. casing 固定为纯色实线并先于前景 tracks 绘制；center 会填充双轨间隙，单侧 casing 不填充间隙。
-2. casing 与前景 tracks 使用相同的 contour、中心 glyph 和路径文字语义切口，虚线跨切口后的相位连续。每份 paint 还要按自身 Stroke 端部轴向伸出量补偿切口：`butt` 为 0，`round`、`square` 和省略的默认圆端为 `stroke.width / 2`；内置切口已包含默认 2px 圆端的 1px 基线，因此实际附加量为 `max(0, axialReach - 1)`。该附加量同时进入重复内容的保守视口 buffer。
+2. decoration glyph 的语义切口只作用于前景 tracks；casing 不复用任何 glyph 切口，必须在全部 decoration glyph 下方保持连续。`inline-text` 仍同时切断前景 tracks 与 casing，虚线跨切口后的相位连续。每份参与切口的 paint 还要按自身 Stroke 端部轴向伸出量补偿切口：`butt` 为 0，`round`、`square` 和省略的默认圆端为 `stroke.width / 2`；内置切口已包含默认 2px 圆端的 1px 基线，因此实际附加量为 `max(0, axialReach - 1)`。glyph 只计算前景 track 的附加量，`inline-text` 分别计算前景 track 与 casing 的附加量；该附加量同时进入重复内容的保守视口 buffer。
 3. 开放路径配置端帽时，arrow tip 与 bar 中心严格位于真实几何起终点；foreground 与 casing 的可见 paint 分别按自身 Stroke 轴向伸出量裁到端帽朝路径内部的 painted edge，不进入端帽 footprint。逻辑 contour、累计长度与透明命中走廊保持完整。start cap 的 footprint 随反向端点切线换算，end cap 只在实际显示时避让，grow 不得提前留下末端缺口；完全透明、没有可见 paint 的端帽不形成切口。
 4. 低层单轨允许非零 offset；端帽锚点必须先沿原路径法线平移 `track.offset`，再对 start 使用反向切线，保证端帽与实际前景轨道对齐，`visualOutsetPx` 同时计入该锚点平移。
 5. casing 参与透明命中走廊、`visualOutsetPx`、Transform 视觉范围、world wrap、grow、fade、blink、highlight 和 alert。
@@ -237,9 +238,9 @@ center -> offset = (minimumEdge + maximumEdge) / 2,
 
 ## 7. 验证与文档门槛
 
-- 单元测试覆盖单/双轨 width、双轨固定净间隙、宽轨 decoration 派生，三种 casing 的开放路径与 Polygon 公式，严格校验、clone/serialize/patch、foreground/casing caps footprint 避让、文字/glyph 圆端补偿切口、grow、命中和视觉外扩。
+- 单元测试覆盖单/双轨 width、双轨固定净间隙、宽轨 decoration 派生，三种 casing 的开放路径与 Polygon 公式，严格校验、clone/serialize/patch、foreground/casing caps footprint 避让、decoration glyph 只切断 foreground、casing 在 glyph 下连续、`inline-text` 的 foreground/casing 圆端补偿切口、grow、命中和视觉外扩。
 - 动画测试确认 casing 不进入 dash-flow，其他 presentation 动态效果仍覆盖 casing。
-- 浏览器视觉回归覆盖浅色、深色、DPR 1/2、旋转、world wrap、开放路径方向、Polygon 拓扑方向、10px 双轨净间隙、14px 单轨装饰，并以端帽局部像素探针阻止 foreground/casing 泄漏。
-- “路径线饰”页面必须以 `tracks / casing / caps / decoration` 解释输入，明确两个 width 的不同含义，并使用同一 Element 展示单轨、双轨、Polygon 及三种 casing；不得再创建相同 Geometry 的 guide Element。
+- 浏览器视觉回归覆盖浅色、深色、DPR 1/2、旋转、world wrap、开放路径方向、Polygon 拓扑方向、10px 双轨净间隙、14px 单轨装饰，并以端帽局部像素探针阻止 foreground/casing 泄漏、以中心 glyph 局部像素探针确认 casing 边缘连续。
+- “路径线饰”页面必须以 `tracks / casing / caps / decoration` 解释输入，明确两个 width 的不同含义、glyph 只切断 foreground、casing 对 glyph 连续且仍避让端帽与 `inline-text`，并使用同一 Element 展示单轨、双轨、Polygon 及三种 casing；不得再创建相同 Geometry 的 guide Element。
 
 本文已经用户确认，可进入实现、文档同步与独立审查。若标准 OL Stroke.offset 无法稳定满足单侧拐角、Polygon winding 或 presentation，必须返回设计评审，不得静默退化为 centered casing。

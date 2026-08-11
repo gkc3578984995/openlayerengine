@@ -536,12 +536,13 @@ describe('linework animation presentation integration', () => {
     compiled.destroy();
   });
 
-  it('presentation 为带 cutoutPadding 的重复 glyph 复用多切口轨道 slot', () => {
+  it('presentation 为带 cutoutPadding 的重复 glyph 复用前景切口 slot 并保持 casing 连续', () => {
     const compiler = new StyleCompiler(new NativeRefRegistry());
     const canonical = line(100);
     const spec: StyleSpec = {
       linework: {
         tracks: [{ offset: 0, stroke: { color: '#f00', width: 2, lineDash: [8, 6] } }],
+        casing: { color: '#0ff', type: 'center', width: 2 },
         decorations: [
           {
             placement: { kind: 'repeat', spacing: 40 },
@@ -554,12 +555,22 @@ describe('linework animation presentation integration', () => {
     };
     const compiled = compiler.compilePresentation(spec, canonical);
     const complete = compiled.resolve(canonical, 1);
-    const lineStyles = complete.filter((style) => style.getGeometry() instanceof LineString && style.getStroke()?.getColor() === '#f00');
-    const lineGeometries = lineStyles.map((style) => style.getGeometry());
+    const foregroundStyles = complete.filter((style) => style.getGeometry() instanceof LineString && style.getStroke()?.getColor() === '#f00');
+    const foregroundGeometries = foregroundStyles.map((style) => style.getGeometry());
+    const casing = complete.find((style) => style.getGeometry() instanceof LineString && style.getStroke()?.getColor() === '#0ff');
+    const casingGeometry = casing?.getGeometry();
+    expect((casingGeometry as LineString).getCoordinates()).toEqual([
+      [0, 0],
+      [100, 0]
+    ]);
 
     const prefix = line(60);
     const partial = compiled.resolve(prefix, 1, { progress: 0.6, direction: 'forward' });
-    expect(activeLineCoordinates(partial)).toEqual([
+    expect(
+      partial
+        .filter((style) => style.getGeometry() instanceof LineString && style.getStroke()?.getColor() === '#f00')
+        .map((style) => (style.getGeometry() as LineString).getCoordinates())
+    ).toEqual([
       [
         [0, 0],
         [5, 0]
@@ -573,8 +584,16 @@ describe('linework animation presentation integration', () => {
         [60, 0]
       ]
     ]);
-    expect(partial.filter((style) => style.getGeometry() instanceof LineString && style.getStroke()?.getColor() === '#f00')).toEqual(lineStyles.slice(0, 3));
-    expect(lineStyles.map((style) => style.getGeometry())).toEqual(lineGeometries);
+    expect(partial.filter((style) => style.getGeometry() instanceof LineString && style.getStroke()?.getColor() === '#f00')).toEqual(
+      foregroundStyles.slice(0, 3)
+    );
+    expect(foregroundStyles.map((style) => style.getGeometry())).toEqual(foregroundGeometries);
+    expect(partial).toContain(casing);
+    expect(casing?.getGeometry()).toBe(casingGeometry);
+    expect((casingGeometry as LineString).getCoordinates()).toEqual([
+      [0, 0],
+      [60, 0]
+    ]);
     compiled.destroy();
   });
 

@@ -13,6 +13,7 @@ const openTypes = ['polyline', 'lune-polyline', 'curve-polyline'] as const satis
 const closedTypes = [
   'polygon',
   'ellipse',
+  'callout',
   'attack-arrow',
   'tailed-attack-arrow',
   'fine-arrow',

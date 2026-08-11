@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { basicShapeDefinitions } from '../src/builtins/shapes/basic.js';
 import { calloutDefinition } from '../src/builtins/shapes/callout.js';
+import { lineStyles } from '../src/builtins/styles/lineStyles.js';
 import type { Coordinate, Pixel } from '../src/core/common/types.js';
 import { ElementStore } from '../src/core/element/ElementStore.js';
 import { ShapeRegistry } from '../src/core/shape/ShapeRegistry.js';
@@ -67,6 +68,7 @@ function polygonPixelSize(
 describe('Callout ShapeDefinition', () => {
   it('uses anchor then center, auto-finishes after two points and derives a positive CSS-pixel size from text', () => {
     expect(calloutDefinition.controlPointPolicy).toEqual({ previewMin: 2, completeMin: 2, completeMax: 2, autoFinish: 2 });
+    expect(calloutDefinition.pathContour).toBe('closed');
     expect(calloutDefinition.createDraft([[0, 0]])).toBeUndefined();
     const raw = unmaterializedDraft();
     expect(raw).toEqual({ type: 'callout', anchor: [0, 0], center: [100, 50], size: [0, 0] });
@@ -85,6 +87,28 @@ describe('Callout ShapeDefinition', () => {
     expect(presentation.selectionGeometry.label).toBeUndefined();
     expect(presentation.selectionGeometry.coordinates[0]).not.toContainEqual([0, 0]);
     expect(style.text?.text).toBe('测试 callout text');
+  });
+
+  it('reserves the closed Linework paint that extends into the frame without changing the source style', () => {
+    const base: StyleSpec = { text: { text: 'ABCDE', fontSize: 10, padding: [0, 0, 0, 0] } };
+    const inner: StyleSpec = {
+      ...base,
+      ...lineStyles.polygon({ tracks: { mode: 'single', width: 2 }, casing: { color: '#ffff00', type: 'inner', width: 8 } })
+    };
+    const outer: StyleSpec = {
+      ...base,
+      ...lineStyles.polygon({ tracks: { mode: 'single', width: 2 }, casing: { color: '#ffff00', type: 'outer', width: 8 } })
+    };
+
+    const baseLayout = calloutDefinition.presentation!.present(draft(), base, context).state;
+    const innerLayout = calloutDefinition.presentation!.present(draft(), inner, context).state;
+    const outerLayout = calloutDefinition.presentation!.present(draft(), outer, context).state;
+
+    expect(baseLayout.size).toEqual([50, 20]);
+    expect(outerLayout.size).toEqual([52, 22]);
+    expect(innerLayout.size).toEqual([68, 38]);
+    expect(inner.linework?.casing).toEqual({ color: '#ffff00', type: 'inner', width: 8 });
+    expect(inner.linework?.tracks[0]).toMatchObject({ offset: 0, stroke: { width: 2 } });
   });
 
   it('materializes one immutable reference resolution with explicit, previous-state and current-view precedence', () => {

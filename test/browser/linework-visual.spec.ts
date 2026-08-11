@@ -17,6 +17,7 @@ interface LineworkVisualFixture {
     readonly bar: { readonly foreground: number; readonly casing: number };
     readonly arrow: { readonly foreground: number; readonly casing: number };
   };
+  probeDecorationCasing(): { readonly centerCross: number };
   probePolygonTracks(): Record<string, { readonly inner: number; readonly center: number; readonly outer: number }>;
 }
 
@@ -75,6 +76,16 @@ test.describe('路径线饰像素级视觉回归', () => {
     expect(probes.arrow.foreground).toBeGreaterThanOrEqual(30);
     expect(probes.bar.casing).toBe(0);
     expect(probes.arrow.casing).toBe(0);
+  });
+
+  test('中心装饰只切断前景轨道，衬色边缘在 glyph 下方保持连续', async ({ page }) => {
+    await openFixture(page);
+    await prepare(page, { theme: 'light', resolution: 1, rotation: 0, worldCopy: 0 });
+    const probes = await page.evaluate(() =>
+      (window as unknown as { __OL_ENGINE_LINEWORK_VISUAL__: LineworkVisualFixture }).__OL_ENGINE_LINEWORK_VISUAL__.probeDecorationCasing()
+    );
+
+    expect(probes.centerCross).toBeGreaterThanOrEqual(60);
   });
 });
 

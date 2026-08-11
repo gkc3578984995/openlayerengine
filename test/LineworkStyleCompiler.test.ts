@@ -558,11 +558,11 @@ describe('StyleCompiler linework', () => {
     expect(tracks).toHaveLength(2);
   });
 
-  it('让 14px 单轨的中心装饰切口补偿圆端回伸', () => {
+  it('让 14px 单轨的中心装饰只切断前景轨道，并补偿圆端回伸', () => {
     const compiler = new StyleCompiler(new NativeRefRegistry());
     const styles = render(
       compiler,
-      lineStyles.polyline({ tracks: { width: 14 }, decoration: 'center-cross' }),
+      lineStyles.polyline({ tracks: { width: 14 }, casing: { color: '#00ffff', type: 'center', width: 2 }, decoration: 'center-cross' }),
       new Feature(
         new LineString([
           [0, 0],
@@ -584,6 +584,7 @@ describe('StyleCompiler linework', () => {
         [100, 0]
       ]
     ]);
+    expect(lineGeometryXs(styles, '#00ffff', 18)).toEqual([0, 100]);
   });
 
   it('文本切口覆盖短路径时只隐藏轨道，不隐藏文本和逻辑命中路径', () => {
@@ -776,7 +777,7 @@ describe('StyleCompiler linework', () => {
     expect(rotations[3]).toBeCloseTo(Math.PI / 2);
   });
 
-  it('带 cutoutPadding 的重复 glyph 逐份切断轨道，普通 repeat glyph 保持不断轨', () => {
+  it('带 cutoutPadding 的重复 glyph 逐份切断前景轨道但保持 casing 连续，普通 repeat glyph 保持不断轨', () => {
     const compiler = new StyleCompiler(new NativeRefRegistry());
     const feature = new Feature(
       new LineString([
@@ -794,6 +795,7 @@ describe('StyleCompiler linework', () => {
         linework: {
           contour: { kind: 'open' },
           tracks: [{ offset: 0, stroke: { color: '#ff0000', width: 2 } }],
+          casing: { color: '#00ffff', type: 'center', width: 2 },
           decorations: [{ ...decoration, cutoutPadding: 3 }]
         }
       },
@@ -821,6 +823,7 @@ describe('StyleCompiler linework', () => {
         [100, 0]
       ]
     ]);
+    expect(lineGeometryXs(cut, '#00ffff', 6)).toEqual([0, 100]);
 
     const uncut = render(
       compiler,

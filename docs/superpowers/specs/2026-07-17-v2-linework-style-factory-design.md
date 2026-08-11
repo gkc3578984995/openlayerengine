@@ -11,6 +11,7 @@
 - 性质：公共样式契约、内置工厂与 OpenLayers 样式编译补充
 - 适用范围：StyleSpec、StyleService、StyleCompiler、FeatureBinding、Draw、Edit、Transform、Animation presentation、命中、视觉范围与用户文档
 - 补充：2026-07-13-v2-element-kernel-architecture-design.md
+- 补充：2026-08-11-v2-callout-linework-compatibility-design.md
 - 关联：2026-07-16-v2-interaction-visual-design.md
 - 关联：2026-07-17-v2-animation-effect-kernel-design.md
 
@@ -25,7 +26,7 @@
 - 低层 `LineworkSpec` 增加独立、完整且可序列化的 `PathCasingSpec`；casing 不写入 `tracks`，也不计入 caps 使用的逻辑轨道数量。
 - 设前景轨道包络为 `minimumEdge = min(offset - width / 2)`、`maximumEdge = max(offset + width / 2)`。居中衬色的派生 Stroke 使用包络中心和 `maximumEdge - minimumEdge + 2 * casing.width`；单侧衬色贴住相应包络边缘，派生 Stroke 宽度等于 `casing.width`。
 - 开放路径沿 controlPoints 方向以右法线为 `inner`、左法线为 `outer`，反转坐标会交换两侧；Polygon 的 `inner` 与 `outer` 始终表示拓扑内部和外部，并继续由 Adapter 处理规范 outer ring 的 offset 符号转换。
-- casing 固定为纯色实线，先于前景轨道绘制，并参与相同的文字/glyph 切口、命中、视觉外扩、world wrap、grow、fade、blink、highlight 与 alert；dash-flow 只推进真实虚线 tracks。
+- casing 固定为纯色实线，先于前景轨道绘制，并参与 `inline-text` 切口、命中、视觉外扩、world wrap、grow、fade、blink、highlight 与 alert；decoration glyph 的切口只作用于前景 tracks，casing 在所有 glyph 下方保持连续；dash-flow 只推进真实虚线 tracks。该切口规则已由 2026-08-11 用户确认，替代本修订最初要求 casing 复用 glyph 切口的条款。
 - 本修订直接替换尚未发布的 2.0 工厂输入，不保留旧参数兼容分支；TypeScript 负责局部输入完整性，跨维度非法组合继续由工厂同步严格校验。
 
 本文只补充路径线饰的数据契约、两个公共样式工厂、路径布局和 OpenLayers 编译方式。未被本文明确补充的总纲条款继续有效。若本文与既有已批准规格存在未明确说明的冲突，以既有规格为准并返回设计评审，不得由实现自行选择解释。

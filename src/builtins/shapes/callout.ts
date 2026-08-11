@@ -12,6 +12,7 @@ import type {
 } from '../../core/shape/types.js';
 import type { ElementStyleState, StyleSpec, TextSpec } from '../../core/style/types.js';
 import { requireCalloutSizeMode as requireCompatibleCalloutSizeMode, requireCalloutTextSpec } from '../../core/style/compatibility.js';
+import { lineworkClosedInwardInsetPx } from '../../core/style/lineworkCasing.js';
 import { cloneCoordinate, getOwnDataValue, getPlainDataRecord, immutableSet, normalizeCoordinate, normalizeCoordinateArray } from './definition.js';
 import { builtinShapeLegendProfile } from './legend.js';
 
@@ -39,6 +40,7 @@ export const calloutDefinition: ShapeDefinition<CalloutState> = Object.freeze({
   type: 'callout',
   capabilities: immutableSet<ShapeCapability>(['draw', 'edit', 'translate']),
   legend: builtinShapeLegendProfile('callout'),
+  pathContour: 'closed',
   controlPointPolicy: Object.freeze({ previewMin: 2, completeMin: 2, completeMax: 2, autoFinish: 2 }),
   presentation: Object.freeze({
     viewDependent: true,
@@ -252,7 +254,8 @@ function layoutText(requestedWidth: number, requestedHeight: number, style: Styl
     ...(style.strokes ?? []).map((stroke) => {
       const width = stroke.width ?? 1;
       return Number.isFinite(width) ? width / 2 : 0;
-    })
+    }),
+    style.linework === undefined ? 0 : lineworkClosedInwardInsetPx(style.linework)
   );
   const textStrokeWidth = text.stroke === undefined ? 0 : (text.stroke.width ?? 1);
   const inset = frameInset + (Number.isFinite(textStrokeWidth) ? Math.max(0, textStrokeWidth / 2) : 0);

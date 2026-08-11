@@ -241,6 +241,7 @@ describe('website Element documentation', () => {
 
     const factorySnippet = extractRegion(lineworkDemo, 'linework-factory');
     const applySnippet = extractRegion(lineworkDemo, 'linework-apply');
+    const calloutSnippet = extractRegion(stylesDemo, 'callout-style');
     expect(factorySnippet).toContain('lineStyles.polyline({');
     expect(factorySnippet).toContain('lineStyles.polygon({');
     expect(factorySnippet).toContain("{ mode: 'double', patterns: ['solid', 'dashed'], width: trackWidth.value }");
@@ -265,8 +266,12 @@ describe('website Element documentation', () => {
     expect(lineworkView).toContain('双轨会随宽度调整 offset，始终保留 4px');
     expect(lineworkView).toContain('前景轨道和衬色分别停止在端帽朝路径内部的边缘');
     expect(lineworkView).toContain('会按前景轨道包络放大');
+    expect(lineworkView).toContain('装饰 glyph 只切断前景轨道，衬色在 glyph 下方保持连续');
+    expect(lineworkView).toContain('路径文字仍同时切断前景轨道与衬色');
     expect(lineworkDemo).toContain('双轨 offset 会同步变化并保持 4px 净间隙');
-    expect(lineworkDemo).toContain('切口会补偿宽 Stroke 圆端');
+    expect(lineworkDemo).toContain('glyph 的前景轨道切口与文字的轨道、衬色切口会补偿宽 Stroke 圆端');
+    expect(lineworkDemo).toContain('装饰 glyph 只切断前景轨道，衬色在所有 glyph 下方保持连续');
+    expect(lineworkDemo).not.toContain('中心 glyph 与路径文字会同时切断前景轨道和衬色');
     expect(lineworkDemo).toContain('v-model="repeatEnabled"');
     expect(lineworkDemo).toContain('v-model="repeatSpacingPx"');
     expect(lineworkDemo).toContain('v-model="trackWidth"');
@@ -288,6 +293,12 @@ describe('website Element documentation', () => {
     expect(lineworkDemo).toContain('if (focus) earth.view.animateFlyTo');
     expect(stylesView).toContain('两套描边内核不能同时出现在一个 StyleSpec 中');
     expect(stylesView).toContain('lineStyles 的 casing 选项');
+    expect(stylesDemo).toContain('UnsupportedOperationError, lineStyles, stylePresets, useEarth');
+    expect(calloutSnippet).toContain('...lineStyles.polygon({');
+    expect(calloutSnippet).not.toContain('strokes:');
+    expect(lineworkView).toContain('lune-polygon、callout');
+    expect(lineworkView).toContain('框体与可见尾巴组成的最终闭合外环');
+    expect(stylesView).toContain('普通描边和 Linework 的全部长度量');
   });
 
   it('demonstrates the nativeStyle success, atomic failure and structured recovery loop', async () => {

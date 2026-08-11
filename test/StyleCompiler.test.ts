@@ -656,6 +656,89 @@ describe('StyleCompiler', () => {
     expect(labelChanged[0].getText()?.getText()).toBe('wider label');
   });
 
+  it('splits Callout Linework text while preserving cutouts and scaling every paint branch', () => {
+    const compiler = new StyleCompiler(new NativeRefRegistry(), { measureTextWidth: () => 24 });
+    const spec: StyleSpec = {
+      fill: { type: 'solid', color: '#ffffff' },
+      text: { text: 'raw label', fontSize: 14 },
+      linework: {
+        contour: { kind: 'closed', rings: 'outer', seam: 'preserve-spacing' },
+        tracks: [{ offset: 0, stroke: { color: '#112233', width: 2, lineDash: [4, 2], lineDashOffset: 1 } }],
+        casing: { color: '#ffee00', type: 'center', width: 2 },
+        inlineText: {
+          text: '边线',
+          placement: { kind: 'center' },
+          fontFamily: 'sans-serif',
+          fontSize: 12,
+          fontWeight: 'normal',
+          fontStyle: 'normal',
+          fill: { type: 'solid', color: '#000000' },
+          gapPadding: 3
+        }
+      }
+    };
+    const geometry = new PresentedPolygonGeometry(
+      [
+        [
+          [0, 0],
+          [100, 0],
+          [100, 40],
+          [0, 40],
+          [0, 0]
+        ]
+      ],
+      { coordinate: [50, 20], text: 'wrapped\nlabel', visualScale: 2 }
+    );
+    const feature = new Feature(geometry);
+    const parts = compiler.compilePresentationLabelParts(spec, 2);
+    const base = styleFunction(parts.base)(feature, 1) as Style[];
+    const labels = styleFunction(parts.label)(feature, 1) as Style[];
+    const casing = base.find((item) => item.getStroke()?.getColor() === '#ffee00');
+    const tracks = base.filter((item) => item.getStroke()?.getColor() === '#112233');
+
+    expect(base.every((item) => item.getText() === null)).toBe(true);
+    expect(casing?.getStroke()?.getWidth()).toBe(12);
+    expect(tracks.length).toBeGreaterThan(0);
+    expect(tracks.every((item) => item.getStroke()?.getWidth() === 4)).toBe(true);
+    expect(tracks.every((item) => item.getStroke()?.getLineDash()?.join(',') === '8,4')).toBe(true);
+    expect(tracks.some((item) => item.getStroke()?.getLineDashOffset() === 2)).toBe(true);
+    expect(tracks.some((item) => item.getStroke()?.getLineDashOffset() !== 2)).toBe(true);
+    expect(tracks.every((item) => item.getGeometry() instanceof LineString)).toBe(true);
+    expect(labels.map((item) => item.getText()?.getText()).sort()).toEqual(['wrapped\nlabel', '边线'].sort());
+    expect(
+      labels
+        .find((item) => item.getText()?.getText() === '边线')
+        ?.getText()
+        ?.getFont()
+    ).toContain('24px');
+    expect(labels.every((item) => item.getFill() === null && item.getStroke() === null && item.getImage() === null)).toBe(true);
+
+    const presentation = compiler.compilePresentation(spec, feature);
+    const first = presentation.resolve(feature, 1);
+    const firstTrack = first.find((item) => item.getStroke()?.getColor() === '#112233');
+    const firstRevision = presentation.revision;
+    expect(firstTrack?.getStroke()?.getWidth()).toBe(4);
+    expect(presentation.resolve(feature, 1).find((item) => item.getStroke()?.getColor() === '#112233')).toBe(firstTrack);
+    expect(presentation.revision).toBe(firstRevision);
+
+    geometry.setPresentationLabel({ coordinate: [50, 20], text: 'wrapped\nlabel', visualScale: 0.5 });
+    const scaledDown = presentation.resolve(feature, 1);
+    expect(
+      scaledDown
+        .find((item) => item.getStroke()?.getColor() === '#112233')
+        ?.getStroke()
+        ?.getWidth()
+    ).toBe(1);
+    expect(
+      scaledDown
+        .find((item) => item.getText()?.getText() === '边线')
+        ?.getText()
+        ?.getFont()
+    ).toContain('6px');
+    expect(presentation.revision).toBeGreaterThan(firstRevision);
+    presentation.destroy();
+  });
+
   it('keeps the presentation label slot stable while synchronizing movement and wrapped text', () => {
     const { compiler } = compilerWithCanvas();
     const coordinates = [

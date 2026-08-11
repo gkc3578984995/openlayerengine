@@ -315,8 +315,10 @@ onBeforeUnmount(() => {
       <el-descriptions-item label="Polygon 方向">inner 始终位于面内部，outer 始终位于面外部，center 在完整轨道包络两侧露出。</el-descriptions-item>
       <el-descriptions-item label="端帽">开放单轨可使用端帽；箭头尖端或竖线中心落在真实端点，轨道在端帽内缘停止。</el-descriptions-item>
       <el-descriptions-item label="中心内容">三种中心 glyph 与路径文字可保持中点一次，也可按锚点间距铺满整个路径。</el-descriptions-item>
-      <el-descriptions-item label="宽度联动">普通 glyph 按轨道包络放大；中心 glyph 与文字的切口会补偿宽 Stroke 圆端。</el-descriptions-item>
-      <el-descriptions-item label="切口">中心 glyph 与路径文字会同时切断前景轨道和衬色，虚线跨过切口后延续原相位。</el-descriptions-item>
+      <el-descriptions-item label="宽度联动">普通 glyph 按轨道包络放大；glyph 的前景轨道切口与文字的轨道、衬色切口会补偿宽 Stroke 圆端。</el-descriptions-item>
+      <el-descriptions-item label="切口"
+        >装饰 glyph 只切断前景轨道，衬色在所有 glyph 下方保持连续；路径文字仍同时切断前景轨道与衬色，虚线跨过切口后延续原相位。</el-descriptions-item
+      >
       <el-descriptions-item label="文字间距">间距不会随文字宽度自动增大；文字重叠时，对应轨道与衬色切口仍会合并。</el-descriptions-item>
     </el-descriptions>
   </div>

@@ -18,6 +18,7 @@ interface LineworkVisualFixture {
     readonly bar: { readonly foreground: number; readonly casing: number };
     readonly arrow: { readonly foreground: number; readonly casing: number };
   };
+  probeDecorationCasing(): { readonly centerCross: number };
   probePolygonTracks(): Record<string, { readonly inner: number; readonly center: number; readonly outer: number }>;
   destroy(): void;
 }
@@ -103,7 +104,7 @@ addPolyline(
     [40, 70],
     [340, 70]
   ],
-  lineStyles.polyline({ tracks: { width: 14 }, decoration: 'center-cross' })
+  lineStyles.polyline({ tracks: { width: 14 }, casing: { color: '#facc15', type: 'center', width: 2 }, decoration: 'center-cross' })
 );
 addPolyline(
   'visual-center-dot',
@@ -321,6 +322,10 @@ window.__OL_ENGINE_LINEWORK_VISUAL__ = {
   probeCapColors() {
     earth.map.renderSync();
     return probeCapColors();
+  },
+  probeDecorationCasing() {
+    earth.map.renderSync();
+    return { centerCross: probeYellowRows([190, 70], 8).above };
   },
   probePolygonTracks() {
     earth.map.renderSync();

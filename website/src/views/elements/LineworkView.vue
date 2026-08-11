@@ -134,7 +134,8 @@ const runtimeApi = ['lineStyles'] as const;
           Draw 的独立 StyleSpec。
         </p>
         <el-alert type="success" :closable="false" show-icon title="工厂是规范入口">
-          tracks、casing、caps 与 decoration 是正交输入；双轨间隙、普通装饰尺寸、闭合缝、端帽连接、文字和衬色切口由工厂统一展开，业务代码不需要手工拼接低层
+          tracks、casing、caps 与 decoration 是正交输入；双轨间隙、普通装饰尺寸、闭合缝、端帽连接、glyph
+          的前景轨道切口与文字的轨道、衬色切口由工厂统一展开，业务代码不需要手工拼接低层
           <ApiReference kind="type" to="#api-type-linework-spec">LineworkSpec</ApiReference>。
         </el-alert>
       </section>
@@ -169,7 +170,10 @@ const runtimeApi = ['lineStyles'] as const;
           <li>
             <code>tracks.mode</code> 为 <code>single</code> 时使用 <code>pattern</code>，为 <code>double</code> 时使用 <code>patterns</code>，两者不能混用。
           </li>
-          <li><code>casing</code> 只在存在前景轨道时可用；它始终使用实线，不继承前景虚线节奏，也不参与 dash-flow 相位推进。</li>
+          <li>
+            <code>casing</code> 只在存在前景轨道时可用；它始终使用实线，不继承前景虚线节奏，也不参与 dash-flow 相位推进，并在所有 decoration glyph
+            下方保持连续。
+          </li>
           <li>开放单轨可组合端帽和重复装饰；双轨与 Polygon 不使用端帽，无轨道时只允许 <code>decoration: 'slash'</code>。</li>
           <li>无附加参数的 decoration 使用字符串；路径文字使用对象，并在对象中提供非空 <code>text</code> 与可选 <code>style</code>。</li>
           <li>
@@ -179,7 +183,10 @@ const runtimeApi = ['lineStyles'] as const;
           <li>轨道宽度、衬色宽度或重复间距为 0、负数、NaN、无穷值时会同步抛出参数错误，不会回退或自动修正。</li>
           <li>间距按相邻副本的锚点计算，不随文字宽度自动增大或抽稀；间距小于文字视觉宽度时文字可能重叠。</li>
           <li>tick、alternating-tick、double-tick、square 与 circle 会按前景轨道包络放大；默认 2px 下的尺寸和全部装饰间距保持不变。</li>
-          <li>重复的中心 glyph 和文字会为每个副本同时切断前景轨道与衬色；重叠切口会合并，虚线跨过全部切口后仍延续原相位。</li>
+          <li>
+            装饰 glyph 只切断前景轨道，衬色在 glyph 下方保持连续；路径文字仍同时切断前景轨道与衬色。重叠切口会按各自 paint
+            合并，虚线跨过全部切口后仍延续原相位。
+          </li>
         </ul>
       </section>
 
@@ -207,10 +214,14 @@ const runtimeApi = ['lineStyles'] as const;
         <el-descriptions :column="1" border>
           <el-descriptions-item label="lineStyles.polyline()">polyline、lune-polyline、curve-polyline；最终轮廓必须是开放路径。</el-descriptions-item>
           <el-descriptions-item label="lineStyles.polygon()"
-            >polygon、ellipse、全部面箭头、rectangle、triangle、equilateral-triangle、assemble-polygon、closed-curve-polygon、sector、lune-polygon。</el-descriptions-item
+            >polygon、ellipse、全部面箭头、rectangle、triangle、equilateral-triangle、assemble-polygon、closed-curve-polygon、sector、lune-polygon、callout。</el-descriptions-item
           >
           <el-descriptions-item label="不支持">point 与 circle 没有路径轮廓声明，不能应用 linework。</el-descriptions-item>
           <el-descriptions-item label="Polygon 规则">只装饰最终 Polygon 的外环；重复内容在闭合缝两侧保持固定间距，并把余量集中在缝处。</el-descriptions-item>
+          <el-descriptions-item label="Callout 规则">
+            Linework 沿框体与可见尾巴组成的最终闭合外环布局；<code>inlineText</code> 沿该周长显示，与框体中心必需的顶层 <code>text</code>
+            相互独立。Callout 不接受开放 Linework 或 caps。
+          </el-descriptions-item>
         </el-descriptions>
         <el-alert class="doc-prose__alert" type="warning" :closable="false" show-icon title="轮廓不匹配会拒绝整次写入">
           把 polyline 工厂结果写入闭合 Shape，或把 polygon 工厂结果写入开放 Shape，会在提交前抛出参数错误，不留下部分状态。

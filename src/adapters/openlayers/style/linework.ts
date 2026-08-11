@@ -53,6 +53,9 @@ export interface LineworkCompilationContext {
   readonly viewport?: PathViewport | undefined;
 }
 
+/** 显式文字 presentation 使用的 Linework 绘制分区。 */
+export type LineworkStylePartition = 'complete' | 'base' | 'label';
+
 /** 动画展示替身持有的稳定 linework Style/Geometry 池。 */
 export interface CompiledLineworkStylePool {
   /** 更新当前展示 Geometry，并返回本帧生效的稳定 Style。 */
@@ -78,6 +81,7 @@ interface GlyphExtent {
 }
 
 type PathCutout = readonly [startDistance: number, endDistance: number];
+type LineworkPaintRole = 'foreground' | 'casing';
 
 interface TextPlacement {
   readonly sample: PathSample;
@@ -172,28 +176,30 @@ interface PathPlacement {
 }
 
 /** 把一套 linework 编译为标准 OL Style 与批量派生 Geometry。 */
-export function compileLineworkStyles(spec: LineworkSpec, context: LineworkCompilationContext): Style[] {
+export function compileLineworkStyles(spec: LineworkSpec, context: LineworkCompilationContext, partition: LineworkStylePartition = 'complete'): Style[] {
   const expectedClosed = spec.contour?.kind === 'closed';
   const measured = measuredPaths(spec, context.geometry);
   if (measured.length === 0) return [];
 
   const styles: Style[] = [];
-  const paintTracks = deriveLineworkPaintTracks(spec);
-  const casingTrack = deriveLineworkCasingTrack(spec);
-  const trackCutouts = measured.map((path) => lineworkPaintCutouts(spec, spec.tracks, path, context));
-  if (casingTrack !== undefined) {
-    const casingCutouts = measured.map((path) => lineworkPaintCutouts(spec, [casingTrack], path, context));
-    styles.push(...compileTracks(spec, [casingTrack], measured, casingCutouts, context));
+  if (partition !== 'label') {
+    const paintTracks = deriveLineworkPaintTracks(spec);
+    const casingTrack = deriveLineworkCasingTrack(spec);
+    const trackCutouts = measured.map((path) => lineworkPaintCutouts(spec, spec.tracks, path, context));
+    if (casingTrack !== undefined) {
+      const casingCutouts = measured.map((path) => lineworkPaintCutouts(spec, [casingTrack], path, context, undefined, 'casing'));
+      styles.push(...compileTracks(spec, [casingTrack], measured, casingCutouts, context));
+    }
+    styles.push(...compileTracks(spec, spec.tracks, measured, trackCutouts, context));
+
+    const glyphPlacements: GlyphPlacement[] = [];
+    if (!expectedClosed) collectCaps(spec, measured, context.resolution, glyphPlacements);
+    collectDecorations(spec, measured, context.resolution, context.viewport, glyphPlacements);
+    styles.push(...compileGlyphPlacements(glyphPlacements, context));
+    styles.push(compileHitCorridor(paintTracks, measured, context));
   }
-  styles.push(...compileTracks(spec, spec.tracks, measured, trackCutouts, context));
 
-  const glyphPlacements: GlyphPlacement[] = [];
-  if (!expectedClosed) collectCaps(spec, measured, context.resolution, glyphPlacements);
-  collectDecorations(spec, measured, context.resolution, context.viewport, glyphPlacements);
-  styles.push(...compileGlyphPlacements(glyphPlacements, context));
-
-  if (spec.inlineText !== undefined) styles.push(...compileInlineText(spec, measured, context));
-  styles.push(compileHitCorridor(paintTracks, measured, context));
+  if (partition !== 'base' && spec.inlineText !== undefined) styles.push(...compileInlineText(spec, measured, context));
   return styles;
 }
 
@@ -230,21 +236,27 @@ export function createLineworkPresentationPool(
     casingTrack === undefined
       ? []
       : maximumPaths.map((path) =>
-          lineworkPaintCutouts(spec, [casingTrack], path, {
-            measureText: context.measureText,
-            resolution: safeInitialResolution,
-            viewport: context.viewport
-          })
+          lineworkPaintCutouts(
+            spec,
+            [casingTrack],
+            path,
+            { measureText: context.measureText, resolution: safeInitialResolution, viewport: context.viewport },
+            undefined,
+            'casing'
+          )
         );
   const initialCasingCutouts =
     casingTrack === undefined
       ? []
       : initialPaths.map((path) =>
-          lineworkPaintCutouts(spec, [casingTrack], path, {
-            measureText: context.measureText,
-            resolution: safeInitialResolution,
-            viewport: context.viewport
-          })
+          lineworkPaintCutouts(
+            spec,
+            [casingTrack],
+            path,
+            { measureText: context.measureText, resolution: safeInitialResolution, viewport: context.viewport },
+            undefined,
+            'casing'
+          )
         );
   const visibleCapCutoutCount = countVisibleCaps(spec);
   const trackCutoutSegmentCapacities = Array.from({ length: maximumPathCount }, (_, index) =>
@@ -265,8 +277,8 @@ export function createLineworkPresentationPool(
       (initialSharedCutouts[index]?.length ?? 0) + visibleCapCutoutCount + 1
     )
   );
-  const sharedTrackCutouts = hasTrackCutout(spec);
-  const paintTrackCutouts = sharedTrackCutouts || hasVisibleCaps(spec);
+  const visibleCaps = hasVisibleCaps(spec);
+  const paintTrackCutouts = hasTrackCutout(spec) || visibleCaps;
   const casingTrackSlots = createStableTrackSlots(spec, casingTracks, maximumPathCount, casingCutoutSegmentCapacities, paintTrackCutouts, context.zIndex);
   const trackSlots = createStableTrackSlots(spec, spec.tracks, maximumPathCount, trackCutoutSegmentCapacities, paintTrackCutouts, context.zIndex);
   const glyphSlots = createStableGlyphSlots(spec, context);
@@ -296,7 +308,14 @@ export function createLineworkPresentationPool(
       casingTrack === undefined
         ? []
         : windows.map((window) =>
-            lineworkPaintCutouts(spec, [casingTrack], window.maximum, { measureText: context.measureText, resolution: safeResolution, viewport }, window)
+            lineworkPaintCutouts(
+              spec,
+              [casingTrack],
+              window.maximum,
+              { measureText: context.measureText, resolution: safeResolution, viewport },
+              window,
+              'casing'
+            )
           );
     activeStyles.length = 0;
     ensureStableTrackSlotCapacity(casingTracks, casingTrackSlots, casingCutouts, paintTrackCutouts, context.zIndex);
@@ -1348,23 +1367,26 @@ function lineworkCutouts(
   path: MeasuredPath,
   context: Pick<LineworkCompilationContext, 'measureText' | 'resolution' | 'viewport'>,
   window?: RevealedPathWindow,
-  axialPaddingPx = 0
+  axialPaddingPx = 0,
+  includeDecorationCutouts = true
 ): PathCutout[] {
   if (window !== undefined && window.current === undefined) return [];
   const intervals: PathCutout[] = [];
   const exclusion = repeatAnchorExclusion(spec, window?.startDistance ?? 0, path.length);
-  for (const decoration of spec.decorations ?? []) {
-    if (decoration.placement.kind === 'center') {
-      if (decoration.glyph === undefined || (window !== undefined && !windowReveals(window, path.length / 2))) continue;
-      appendGlyphCutout(intervals, path, path.length / 2, decoration.glyph, (decoration.cutoutPadding ?? 0) + axialPaddingPx, context.resolution);
-      continue;
-    }
-    if (decoration.cutoutPadding === undefined || decoration.sequence === undefined || decoration.sequence.length === 0) continue;
-    const anchors = repeatDecorationAnchors(decoration, path, context.resolution, context.viewport, exclusion, axialPaddingPx);
-    for (const anchor of anchors) {
-      if (window !== undefined && !windowReveals(window, anchor.distance)) continue;
-      const glyph = decoration.sequence[anchor.index % decoration.sequence.length];
-      if (glyph !== undefined) appendGlyphCutout(intervals, path, anchor.distance, glyph, decoration.cutoutPadding + axialPaddingPx, context.resolution);
+  if (includeDecorationCutouts) {
+    for (const decoration of spec.decorations ?? []) {
+      if (decoration.placement.kind === 'center') {
+        if (decoration.glyph === undefined || (window !== undefined && !windowReveals(window, path.length / 2))) continue;
+        appendGlyphCutout(intervals, path, path.length / 2, decoration.glyph, (decoration.cutoutPadding ?? 0) + axialPaddingPx, context.resolution);
+        continue;
+      }
+      if (decoration.cutoutPadding === undefined || decoration.sequence === undefined || decoration.sequence.length === 0) continue;
+      const anchors = repeatDecorationAnchors(decoration, path, context.resolution, context.viewport, exclusion, axialPaddingPx);
+      for (const anchor of anchors) {
+        if (window !== undefined && !windowReveals(window, anchor.distance)) continue;
+        const glyph = decoration.sequence[anchor.index % decoration.sequence.length];
+        if (glyph !== undefined) appendGlyphCutout(intervals, path, anchor.distance, glyph, decoration.cutoutPadding + axialPaddingPx, context.resolution);
+      }
     }
   }
   if (spec.inlineText !== undefined) {
@@ -1385,10 +1407,12 @@ function lineworkPaintCutouts(
   paintTracks: readonly PathTrackSpec[],
   path: MeasuredPath,
   context: Pick<LineworkCompilationContext, 'measureText' | 'resolution' | 'viewport'>,
-  window?: RevealedPathWindow
+  window?: RevealedPathWindow,
+  role: LineworkPaintRole = 'foreground'
 ): PathCutout[] {
   const axialReach = paintTracks.reduce((maximum, track) => Math.max(maximum, trackAxialReach(track)), 0);
-  const intervals = lineworkCutouts(spec, path, context, window, Math.max(0, axialReach - 1));
+  // glyph 只要求前景轨道让位；衬色保持连续，但仍沿用文字与端帽切口。
+  const intervals = lineworkCutouts(spec, path, context, window, Math.max(0, axialReach - 1), role === 'foreground');
   if (path.contour.closed || (window !== undefined && window.current === undefined)) return intervals;
 
   const startCap = spec.caps?.start;

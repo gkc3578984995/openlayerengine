@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { lineStyles } from '../src/builtins/styles/lineStyles.js';
 import { CapabilityError, InvalidArgumentError } from '../src/core/errors.js';
 import { createPrintPlan, normalizePrintOptions, normalizePrintSpec, PRINT_CSS_DPI } from '../src/core/print/PrintPlanner.js';
 import type { PrintPlannerContext, PrintSpec, PrintViewSnapshot } from '../src/core/print/types.js';
@@ -87,6 +88,42 @@ describe('PrintPlanner', () => {
     expect(symbol.style.fill).toMatchObject({ color: '#ef4444' });
     expect(symbol.style.strokes?.[0]?.lineDash).toEqual([6, 2]);
     expect(symbol.style.text?.padding).toEqual([1, 2, 3, 4]);
+  });
+
+  it('接受使用闭合 Linework 的手工 Callout 图例样式', () => {
+    const border = lineStyles.polygon({
+      tracks: { mode: 'double', patterns: ['solid', 'dashed'] },
+      casing: { color: '#ffff00', type: 'center', width: 2 },
+      decoration: { type: 'inline-text', text: '边线' }
+    });
+    const input = spec({
+      legend: {
+        mode: 'manual',
+        groups: [{ id: 'labels', title: '标注' }],
+        items: [
+          {
+            id: 'callout',
+            groupId: 'labels',
+            label: 'Callout',
+            symbol: {
+              kind: 'structured',
+              shapeType: 'callout',
+              style: { ...border, fill: { type: 'solid', color: '#ffffff' }, text: { text: 'Callout' } }
+            }
+          }
+        ]
+      }
+    });
+
+    const normalized = normalizePrintSpec(input);
+    if (normalized.legend.mode !== 'manual') throw new Error('missing manual legend fixture');
+    const symbol = normalized.legend.items[0]?.symbol;
+    if (symbol?.kind !== 'structured') throw new Error('missing structured Callout legend fixture');
+
+    expect(symbol.shapeType).toBe('callout');
+    expect(symbol.style.linework).toEqual(border.linework);
+    expect(Object.isFrozen(symbol.style.linework)).toBe(true);
+    expect(Object.isFrozen(symbol.style.linework?.tracks)).toBe(true);
   });
 
   it('严格拒绝结构化图例符号的未知 Shape、未知字段和不安全样式数据', () => {
