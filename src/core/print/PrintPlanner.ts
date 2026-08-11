@@ -1,4 +1,9 @@
+import { cloneCoreState } from '../common/clone.js';
 import { CapabilityError, InvalidArgumentError } from '../errors.js';
+import { shapeTypes, type ShapeType } from '../shape/types.js';
+import type { StyleSpec } from '../style/types.js';
+import { assertStyleShapeCompatibility } from '../style/compatibility.js';
+import { assertStructuredStyleSpec } from '../style/validation.js';
 import type {
   NormalizedPrintPaperSpec,
   NormalizedPrintSpec,
@@ -62,6 +67,8 @@ const legendItemFields = new Set(['id', 'groupId', 'label', 'symbol', 'visible',
 const legendLayoutFields = new Set(['position', 'columns', 'direction', 'maxWidthMm', 'paddingMm', 'background', 'groupGapMm', 'itemGapMm']);
 const strokeFields = new Set(['color', 'widthMm', 'dashMm']);
 const fillFields = new Set(['color']);
+const structuredLegendSymbolFields = new Set(['kind', 'shapeType', 'style']);
+const supportedShapeTypes: ReadonlySet<string> = new Set(shapeTypes);
 const viewFields = new Set(['center', 'footprint', 'rotation', 'metersPerViewUnitAtCenter', 'scaleVariesByPosition']);
 const contextFields = new Set(['revision', 'limits', 'boxRange', 'northDirection']);
 const limitFields = new Set(['minDpi', 'maxDpi', 'maxCanvasDimension', 'maxCanvasPixels']);
@@ -382,7 +389,34 @@ function normalizeLegendSymbol(input: unknown, label: string): PrintLegendSymbol
       ...(crossOrigin === undefined ? {} : { crossOrigin })
     });
   }
-  throw new InvalidArgumentError(`${label}.kind must be point, line, polygon, or icon`);
+  if (record.kind === 'structured') {
+    assertFields(record, structuredLegendSymbolFields, label);
+    const shapeType = normalizeShapeType(record.shapeType, `${label}.shapeType`);
+    return Object.freeze({
+      kind: 'structured',
+      shapeType,
+      style: normalizeStructuredLegendStyle(record.style, shapeType, `${label}.style`)
+    });
+  }
+  throw new InvalidArgumentError(`${label}.kind must be point, line, polygon, icon, or structured`);
+}
+
+/** Print Core 复制后使用统一 Style 入口校验，避免保留调用方可变引用。 */
+function normalizeStructuredLegendStyle(input: unknown, shapeType: ShapeType, label: string): Readonly<StyleSpec> {
+  try {
+    const cloned = cloneCoreState(input);
+    assertStructuredStyleSpec(cloned);
+    assertStyleShapeCompatibility(cloned, shapeType);
+    return deepFreezeData(cloned);
+  } catch (error) {
+    if (error instanceof InvalidArgumentError) throw new InvalidArgumentError(`${label}: ${error.message}`);
+    throw error;
+  }
+}
+
+function normalizeShapeType(input: unknown, label: string): ShapeType {
+  if (typeof input !== 'string' || !supportedShapeTypes.has(input)) throw new InvalidArgumentError(`${label} must be a supported ShapeType`);
+  return input as ShapeType;
 }
 
 function normalizeFill(input: unknown, label: string): Readonly<PrintLegendFillSpec> {
@@ -871,4 +905,14 @@ function nonNegativeSafeInteger(value: unknown, label: string): number {
     throw new InvalidArgumentError(`${label} must be a non-negative safe integer`);
   }
   return value;
+}
+
+function deepFreezeData<T>(value: T, seen = new WeakSet<object>()): T {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor !== undefined && 'value' in descriptor) deepFreezeData(descriptor.value, seen);
+  }
+  return Object.freeze(value);
 }

@@ -12,7 +12,7 @@ import type {
   PathTrackSpec,
   StyleSpec
 } from '../../core/style/types.js';
-import { assertStructuredStyleSpec } from '../../services/style/StyleService.js';
+import { assertStructuredStyleSpec } from '../../core/style/validation.js';
 
 /** 轨道使用实线或内置固定节奏的虚线。 */
 export type LinePattern = 'solid' | 'dashed';

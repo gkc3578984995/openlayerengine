@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PrintBoxSelectionAdapter } from '../src/adapters/openlayers/PrintBoxSelectionAdapter.js';
 import { CapabilityError } from '../src/core/errors.js';
 import type { CursorPort } from '../src/core/ports/CursorPort.js';
+import type { TooltipPort } from '../src/core/ports/TooltipPort.js';
 import { InteractionCoordinator } from '../src/services/events/InteractionCoordinator.js';
 
 describe('PrintBoxSelectionAdapter', () => {
@@ -68,18 +69,34 @@ describe('PrintBoxSelectionAdapter', () => {
       const coordinator = new InteractionCoordinator();
       const onChange = vi.fn();
       const cursorHandle = { set: vi.fn(), reset: vi.fn(), destroy: vi.fn() };
-      const adapter = new PrintBoxSelectionAdapter(fakeMap(), viewport as unknown as HTMLElement, coordinator, {
-        open: () => cursorHandle
-      } as unknown as CursorPort);
+      const tooltipHandle = { update: vi.fn(), show: vi.fn(), hide: vi.fn(), destroy: vi.fn() };
+      const tooltip = { open: vi.fn(() => tooltipHandle) } as unknown as TooltipPort;
+      const adapter = new PrintBoxSelectionAdapter(
+        fakeMap(),
+        viewport as unknown as HTMLElement,
+        coordinator,
+        { open: () => cursorHandle } as unknown as CursorPort,
+        tooltip
+      );
 
       const selection = adapter.select({ aspectRatio: 2, onChange });
+      const root = viewport.children[0]!;
+      const readyMask = root.children.find((child) => child.className.endsWith('--top'))!;
+      expect(readyMask.style).toMatchObject({ display: '', left: '0px', top: '0px', width: '640px', height: '480px' });
+      expect(tooltip.open).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: 'draw', offset: [15, -11], visible: false, lines: expect.arrayContaining(['按住鼠标左键拖拽框选打印范围']) })
+      );
+
+      viewport.dispatch('pointermove', pointer(90, 90));
+      expect(tooltipHandle.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ position: [90, 390], lines: expect.arrayContaining(['按住鼠标左键拖拽框选打印范围']), visible: true })
+      );
       viewport.dispatch('pointerdown', pointer(100, 100));
       viewport.dispatch('pointermove', pointer(180, 160));
       viewport.dispatch('pointermove', pointer(190, 170));
       viewport.dispatch('pointerup', pointer(200, 200));
       const result = await selection;
 
-      const root = viewport.children[0]!;
       const sourceBox = root.children.find((child) => child.className === 'ol-print-selection-box')!;
       const outputBox = root.children.find((child) => child.className === 'ol-print-selection-output')!;
       const leftMask = root.children.find((child) => child.className.endsWith('--left'))!;
@@ -90,6 +107,33 @@ describe('PrintBoxSelectionAdapter', () => {
       expect(onChange).toHaveBeenCalledOnce();
       expect(onChange).toHaveBeenLastCalledWith(result);
       expect(root.removed).toBe(true);
+      expect(cursorHandle.destroy).toHaveBeenCalledOnce();
+      expect(tooltipHandle.destroy).toHaveBeenCalledOnce();
+      expect(coordinator.active).toBeUndefined();
+      adapter.destroy();
+    });
+  });
+
+  it('rolls back the cursor, mask, and coordinator when TooltipPort.open fails', async () => {
+    await withFakeDocument(async () => {
+      const viewport = new FakeViewport();
+      const coordinator = new InteractionCoordinator();
+      const cursorHandle = { set: vi.fn(), reset: vi.fn(), destroy: vi.fn() };
+      const failure = new Error('tooltip open failed');
+      const adapter = new PrintBoxSelectionAdapter(
+        fakeMap(),
+        viewport as unknown as HTMLElement,
+        coordinator,
+        { open: () => cursorHandle } as unknown as CursorPort,
+        {
+          open: () => {
+            throw failure;
+          }
+        } as TooltipPort
+      );
+
+      expect(() => adapter.select({ aspectRatio: 2 })).toThrow(failure);
+      expect(viewport.children[0]?.removed).toBe(true);
       expect(cursorHandle.destroy).toHaveBeenCalledOnce();
       expect(coordinator.active).toBeUndefined();
       adapter.destroy();
@@ -160,17 +204,22 @@ describe('PrintBoxSelectionAdapter', () => {
     });
   });
 
-  it('ignores the dialog splitter while a box selection is active', async () => {
+  it('ignores the dialog splitter and native map controls while a box selection is active', async () => {
     await withFakeDocument(async () => {
       const viewport = new FakeViewport();
       const adapter = new PrintBoxSelectionAdapter(fakeMap(), viewport as unknown as HTMLElement, new InteractionCoordinator(), fakeCursor());
       const splitter = new FakeElement('ol-print-dialog__splitter');
+      const mapControl = new FakeElement('ol-control');
 
       const selection = adapter.select({ aspectRatio: 2 });
       viewport.dispatch('pointerdown', pointer(300, 200, 1, splitter));
       viewport.dispatch('pointermove', pointer(400, 300, 1, splitter));
       viewport.dispatch('pointerup', pointer(400, 300, 1, splitter));
-      expect(viewport.children[0]!.children.find((child) => child.className === 'ol-print-selection-box')!.style.display).toBeUndefined();
+      expect(viewport.children[0]!.children.find((child) => child.className === 'ol-print-selection-box')!.style.display).toBe('none');
+
+      viewport.dispatch('pointerdown', pointer(320, 40, 3, mapControl));
+      viewport.dispatch('pointerup', pointer(320, 40, 3, mapControl));
+      expect(viewport.children[0]!.children.find((child) => child.className === 'ol-print-selection-box')!.style.display).toBe('none');
 
       viewport.dispatch('pointerdown', pointer(100, 100, 2));
       viewport.dispatch('pointerup', pointer(200, 200, 2));

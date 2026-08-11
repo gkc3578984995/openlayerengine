@@ -202,6 +202,7 @@ export const publicApiManifest = {
     'PrintSessionEventType',
     'PrintSessionStatus',
     'PrintSpec',
+    'PrintStructuredLegendSymbol',
     'PrintValidationIssue',
     'PrintValidationReport',
     'PrintWarning',

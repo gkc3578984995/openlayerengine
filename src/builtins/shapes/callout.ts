@@ -1,5 +1,5 @@
 import type { Coordinate, Pixel } from '../../core/common/types.js';
-import { InvalidArgumentError, UnsupportedOperationError } from '../../core/errors.js';
+import { InvalidArgumentError } from '../../core/errors.js';
 import type {
   ControlPointHandle,
   ControlPointTopology,
@@ -10,8 +10,10 @@ import type {
   ShapePresentationResult,
   ShapeState
 } from '../../core/shape/types.js';
-import { isNativeStyleRef, type ElementStyleState, type StyleSpec, type TextSpec } from '../../core/style/types.js';
+import type { ElementStyleState, StyleSpec, TextSpec } from '../../core/style/types.js';
+import { requireCalloutSizeMode as requireCompatibleCalloutSizeMode, requireCalloutTextSpec } from '../../core/style/compatibility.js';
 import { cloneCoordinate, getOwnDataValue, getPlainDataRecord, immutableSet, normalizeCoordinate, normalizeCoordinateArray } from './definition.js';
+import { builtinShapeLegendProfile } from './legend.js';
 
 const defaultMaxTextWidth = 240;
 const defaultPadding = Object.freeze([8, 12, 8, 12] as const);
@@ -36,6 +38,7 @@ interface TextLayout {
 export const calloutDefinition: ShapeDefinition<CalloutState> = Object.freeze({
   type: 'callout',
   capabilities: immutableSet<ShapeCapability>(['draw', 'edit', 'translate']),
+  legend: builtinShapeLegendProfile('callout'),
   controlPointPolicy: Object.freeze({ previewMin: 2, completeMin: 2, completeMax: 2, autoFinish: 2 }),
   presentation: Object.freeze({
     viewDependent: true,
@@ -283,30 +286,11 @@ function layoutText(requestedWidth: number, requestedHeight: number, style: Styl
 }
 
 function requireCalloutText(style: ElementStyleState): TextSpec {
-  if (isNativeStyleRef(style)) throw new UnsupportedOperationError('Callout requires a structured style with text');
-  if (style.text === undefined || typeof style.text.text !== 'string') {
-    throw new InvalidArgumentError('Callout style requires TextSpec.text');
-  }
-  if (style.text.placement === 'line') throw new InvalidArgumentError('Callout text placement must be point');
-  if ((style.text.offsetX ?? 0) !== 0 || (style.text.offsetY ?? 0) !== 0) throw new InvalidArgumentError('Callout text offsets must be zero');
-  if ((style.text.rotation ?? 0) !== 0 || style.text.rotateWithView === true) throw new InvalidArgumentError('Callout text must remain screen-aligned');
-  const scale = style.text.scale;
-  if (scale !== undefined && (scale !== 1 || Array.isArray(scale))) throw new InvalidArgumentError('Callout text scale must remain 1');
-  if (style.text.backgroundFill !== undefined || style.text.backgroundStroke !== undefined) {
-    throw new InvalidArgumentError('Callout uses top-level fill and strokes instead of text background styles');
-  }
-  if (typeof style.text.fontSize === 'number' && (!Number.isFinite(style.text.fontSize) || style.text.fontSize <= 0)) {
-    throw new InvalidArgumentError('Callout numeric text fontSize must be positive and finite');
-  }
-  void normalizePadding(style.text.padding);
-  return style.text;
+  return requireCalloutTextSpec(style);
 }
 
 function requireCalloutSizeMode(style: ElementStyleState): 'map' | 'screen' {
-  if (isNativeStyleRef(style)) throw new UnsupportedOperationError('Callout requires a structured style with text');
-  const mode = style.callout?.sizeMode ?? 'map';
-  if (mode !== 'map' && mode !== 'screen') throw new InvalidArgumentError(`Unknown Callout size mode: ${String(mode)}`);
-  return mode;
+  return requireCompatibleCalloutSizeMode(style);
 }
 
 function calloutVisualScale(state: CalloutState, style: ElementStyleState, context: ShapePresentationContext): number {

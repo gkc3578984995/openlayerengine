@@ -54,6 +54,83 @@ describe('PrintPlanner', () => {
     ).toEqual([2, 1]);
   });
 
+  it('深复制并冻结结构化图例符号的 ShapeType 与 StyleSpec', () => {
+    const style = {
+      fill: { type: 'pattern' as const, pattern: 'cross' as const, color: '#ef4444', backgroundColor: '#ffffff', size: 12 },
+      strokes: [{ color: '#7f1d1d', width: 3, lineDash: [6, 2] }],
+      text: { text: '重点区域', padding: [1, 2, 3, 4] }
+    };
+    const input = spec({
+      legend: {
+        mode: 'manual',
+        groups: [{ id: 'areas', title: '区域' }],
+        items: [{ id: 'priority', groupId: 'areas', label: '重点区域', symbol: { kind: 'structured', shapeType: 'polygon', style } }]
+      }
+    });
+
+    const normalized = normalizePrintSpec(input);
+    if (normalized.legend.mode !== 'manual') throw new Error('missing manual legend fixture');
+    const symbol = normalized.legend.items[0]?.symbol;
+    if (symbol?.kind !== 'structured') throw new Error('missing structured legend fixture');
+
+    expect(symbol).toEqual({ kind: 'structured', shapeType: 'polygon', style });
+    expect(Object.isFrozen(symbol)).toBe(true);
+    expect(Object.isFrozen(symbol.style)).toBe(true);
+    expect(Object.isFrozen(symbol.style.fill)).toBe(true);
+    expect(Object.isFrozen(symbol.style.strokes)).toBe(true);
+    expect(Object.isFrozen(symbol.style.strokes?.[0]?.lineDash)).toBe(true);
+    expect(Object.isFrozen(symbol.style.text?.padding)).toBe(true);
+
+    style.fill.color = '#22c55e';
+    style.strokes[0]!.lineDash[0] = 99;
+    style.text.padding[0] = 99;
+    expect(symbol.style.fill).toMatchObject({ color: '#ef4444' });
+    expect(symbol.style.strokes?.[0]?.lineDash).toEqual([6, 2]);
+    expect(symbol.style.text?.padding).toEqual([1, 2, 3, 4]);
+  });
+
+  it('严格拒绝结构化图例符号的未知 Shape、未知字段和不安全样式数据', () => {
+    const nestedAccessor = { type: 'solid' } as Record<string, unknown>;
+    Object.defineProperty(nestedAccessor, 'color', { get: () => '#1677ff', enumerable: true });
+    const inheritedFill = Object.assign(Object.create({ inherited: true }) as Record<string, unknown>, { type: 'solid', color: '#1677ff' });
+    const sparseDash = new Array<number>(2);
+    sparseDash[1] = 2;
+    const legendWith = (symbol: unknown): PrintSpec =>
+      spec({
+        legend: {
+          mode: 'manual',
+          groups: [{ id: 'symbols', title: '符号' }],
+          items: [{ id: 'symbol', groupId: 'symbols', label: '符号', symbol: symbol as never }]
+        }
+      });
+
+    const invalid = [
+      { kind: 'structured', shapeType: 'unknown', style: {} },
+      { kind: 'structured', shapeType: 'polygon', style: {}, extra: true },
+      { kind: 'structured', shapeType: 'polygon', style: { fill: { type: 'solid', color: '#1677ff' }, extra: true } },
+      { kind: 'structured', shapeType: 'polygon', style: { fill: { type: 'gradient', color: '#1677ff' } } },
+      { kind: 'structured', shapeType: 'polygon', style: { zIndex: Number.NaN } },
+      { kind: 'structured', shapeType: 'polygon', style: { fill: nestedAccessor } },
+      { kind: 'structured', shapeType: 'polygon', style: { fill: inheritedFill } },
+      { kind: 'structured', shapeType: 'polygon', style: { strokes: [{ lineDash: sparseDash }] } },
+      { kind: 'structured', shapeType: 'polygon', style: { fill: { type: 'solid', color: () => '#1677ff' } } },
+      { kind: 'structured', shapeType: 'polygon', style: { callout: { sizeMode: 'screen' } } },
+      {
+        kind: 'structured',
+        shapeType: 'point',
+        style: { linework: { tracks: [{ offset: 0, stroke: { color: '#1677ff' } }], contour: { kind: 'open' } } }
+      },
+      {
+        kind: 'structured',
+        shapeType: 'polygon',
+        style: { linework: { tracks: [{ offset: 0, stroke: { color: '#1677ff' } }], contour: { kind: 'open' } } }
+      },
+      { kind: 'structured', shapeType: 'callout', style: { callout: { sizeMode: 'screen' }, fill: { type: 'solid', color: '#ffffff' } } }
+    ];
+
+    for (const symbol of invalid) expect(() => normalizePrintSpec(legendWith(symbol))).toThrowError(InvalidArgumentError);
+  });
+
   it('用固定毫米 token 规划 A4 横向页面和净地图框', () => {
     const result = createPrintPlan(spec(), view(), context());
 

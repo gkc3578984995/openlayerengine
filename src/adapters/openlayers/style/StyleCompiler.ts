@@ -4,6 +4,7 @@ import { checkedFonts, measureTextWidth as measureCanvasTextWidth, registerFont 
 import CircleStyle from 'ol/style/Circle.js';
 import Fill from 'ol/style/Fill.js';
 import Icon from 'ol/style/Icon.js';
+import type ImageStyle from 'ol/style/Image.js';
 import RegularShape from 'ol/style/RegularShape.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style, { type StyleFunction, type StyleLike } from 'ol/style/Style.js';
@@ -15,8 +16,9 @@ import type { Color } from '../../../core/common/types.js';
 import { InvalidArgumentError, ObjectDisposedError } from '../../../core/errors.js';
 import type { LayerRenderPathReveal } from '../../../core/ports/LayerRenderPort.js';
 import { isNativeStyleRef, type ArrowDecorationSpec, type IconSymbolSpec, type StrokeSpec, type StyleSpec, type TextSpec } from '../../../core/style/types.js';
-import { assertStructuredStyleSpec } from '../../../services/style/StyleService.js';
+import { assertStructuredStyleSpec } from '../../../core/style/validation.js';
 import { createPatternFill, type PatternCanvasFactory } from './pattern.js';
+import { IsolatedCanvasIcon } from './IsolatedCanvasIcon.js';
 import {
   compileLineworkStyles,
   createLineworkPresentationPool,
@@ -41,6 +43,21 @@ export interface StyleCompilerOptions {
   /** 返回重复线饰当前可见的保守 View 范围与 wrapX 世界宽度。 */
   readonly getLineworkViewport?: () => PathViewport | undefined;
 }
+
+/** 与活动 Map 解耦的一次性结构化样式编译帧。 */
+export interface FrozenStyleCompilationFrame {
+  /** 规范小样坐标对应的 CSS 像素分辨率。 */
+  readonly resolution: number;
+  /** 固定 View 旋转角，单位为弧度。 */
+  readonly viewRotation?: number;
+  /** Linework 需要扩展可见路径时使用的独立范围。 */
+  readonly viewport?: PathViewport;
+  /** 为打印等隔离流程提供已加载、会话自有的图片画布，避免复用活动 IconImage。 */
+  readonly resolveIconImage?: FrozenIconImageResolver;
+}
+
+/** 把结构化 Icon 解析为调用方独占的已加载画布。 */
+export type FrozenIconImageResolver = (spec: Readonly<IconSymbolSpec>) => HTMLCanvasElement | undefined;
 
 /** 结构化样式实际依赖的渲染上下文。 */
 interface StyleDependencies {
@@ -153,6 +170,28 @@ export class StyleCompiler {
     const spec = cloneCoreState(style);
     assertStructuredStyleSpec(spec);
     return this.#compileStructuredStyle(spec, 'complete');
+  }
+
+  /** 在调用方提供的冻结帧中解析一次结构化样式，不读取活动 Map、活动 Feature 或缓存。 */
+  compileAt(style: StyleSpec, feature: FeatureLike, frame: Readonly<FrozenStyleCompilationFrame>): readonly Style[] {
+    const spec = cloneCoreState(style);
+    assertStructuredStyleSpec(spec);
+    const needsFitPaths =
+      spec.strokes?.some((stroke) => stroke.fitPatternOnce === true && stroke.lineDash !== undefined && stroke.lineDash.length > 0) ?? false;
+    const needsDecorations = (spec.decorations?.length ?? 0) > 0;
+    return this.#compileStructured(
+      spec,
+      featureGeometry(feature),
+      safeResolution(frame.resolution),
+      finiteOr(frame.viewRotation ?? 0, 0),
+      needsFitPaths,
+      needsDecorations,
+      true,
+      frame.viewport,
+      'complete',
+      undefined,
+      frame.resolveIconImage
+    );
   }
 
   /** 把显式 presentation label 拆到独立样式，供绑定层分别投影框体与文字。 */
@@ -295,7 +334,8 @@ export class StyleCompiler {
     includeLinework = true,
     viewport?: PathViewport,
     partition: StructuredStylePartition = 'complete',
-    fixedVisualScale?: number
+    fixedVisualScale?: number,
+    resolveIconImage?: FrozenIconImageResolver
   ): Style[] {
     const includeBase = partition !== 'label';
     const includeLabel = partition !== 'base';
@@ -314,7 +354,9 @@ export class StyleCompiler {
           new Style({
             stroke: compileStroke(strokes[index], fitPaths, resolution, visualScale),
             ...(foreground && spec.fill !== undefined ? { fill: compileFill(spec.fill, inheritedColor, this.#createCanvasContext) } : {}),
-            ...(foreground && spec.symbol !== undefined ? { image: compileSymbol(spec.symbol, inheritedColor, viewRotation, this.#createCanvasContext) } : {}),
+            ...(foreground && spec.symbol !== undefined
+              ? { image: compileSymbol(spec.symbol, inheritedColor, viewRotation, this.#createCanvasContext, resolveIconImage) }
+              : {}),
             ...(partition === 'complete' && foreground && spec.text !== undefined && explicitLabel === undefined
               ? { text: compileText(spec.text, inheritedColor, viewRotation, this.#createCanvasContext) }
               : {}),
@@ -332,7 +374,9 @@ export class StyleCompiler {
       styles.push(
         new Style({
           ...(spec.fill === undefined ? {} : { fill: compileFill(spec.fill, inheritedColor, this.#createCanvasContext) }),
-          ...(spec.symbol === undefined ? {} : { image: compileSymbol(spec.symbol, inheritedColor, viewRotation, this.#createCanvasContext) }),
+          ...(spec.symbol === undefined
+            ? {}
+            : { image: compileSymbol(spec.symbol, inheritedColor, viewRotation, this.#createCanvasContext, resolveIconImage) }),
           ...(partition !== 'complete' || spec.text === undefined || explicitLabel !== undefined
             ? {}
             : { text: compileText(spec.text, inheritedColor, viewRotation, this.#createCanvasContext) }),
@@ -355,7 +399,7 @@ export class StyleCompiler {
       const linePaths = extracted?.type === 'LineString' || extracted?.type === 'MultiLineString' ? extracted.paths : [];
       for (const decoration of spec.decorations ?? []) {
         for (const arrow of placeArrows(linePaths, decoration, resolution)) {
-          styles.push(compileArrow(decoration, arrow, inheritedColor, viewRotation, spec.zIndex));
+          styles.push(compileArrow(decoration, arrow, inheritedColor, viewRotation, spec.zIndex, resolveIconImage));
         }
       }
     }
@@ -487,9 +531,10 @@ function compileSymbol(
   spec: NonNullable<StyleSpec['symbol']>,
   inheritedColor: Color | undefined,
   viewRotation: number,
-  createCanvasContext: PatternCanvasFactory | undefined
-): CircleStyle | Icon {
-  if (spec.type === 'icon') return compileIcon(spec, viewRotation);
+  createCanvasContext: PatternCanvasFactory | undefined,
+  resolveIconImage?: FrozenIconImageResolver
+): CircleStyle | ImageStyle {
+  if (spec.type === 'icon') return compileIcon(spec, viewRotation, 0, resolveIconImage);
   return new CircleStyle({
     radius: spec.radius,
     ...(spec.fill === undefined ? {} : { fill: compileFill(spec.fill, spec.stroke?.color ?? inheritedColor, createCanvasContext) }),
@@ -498,9 +543,26 @@ function compileSymbol(
 }
 
 /** 编译图片图标样式。 */
-function compileIcon(spec: IconSymbolSpec, viewRotation: number, additionalRotation = 0): Icon {
+function compileIcon(spec: IconSymbolSpec, viewRotation: number, additionalRotation = 0, resolveIconImage?: FrozenIconImageResolver): ImageStyle {
   const rotation = degreesToRadians(spec.rotation ?? 0) + additionalRotation;
   const displacement = compensateOffset(spec.displacement, rotation + (spec.rotateWithView ? viewRotation : 0));
+  const image = resolveIconImage?.(spec);
+  if (image !== undefined) {
+    return new IsolatedCanvasIcon(image, {
+      ...(spec.size === undefined ? {} : { size: [...spec.size] }),
+      ...(spec.offset === undefined ? {} : { offset: [...spec.offset] }),
+      displacement,
+      ...(spec.scale === undefined ? {} : { scale: copyScale(spec.scale) }),
+      rotation,
+      rotateWithView: spec.rotateWithView ?? false,
+      ...(spec.anchor === undefined ? {} : { anchor: [...spec.anchor] }),
+      ...(spec.anchorOrigin === undefined ? {} : { anchorOrigin: spec.anchorOrigin }),
+      ...(spec.anchorXUnits === undefined ? {} : { anchorXUnits: spec.anchorXUnits }),
+      ...(spec.anchorYUnits === undefined ? {} : { anchorYUnits: spec.anchorYUnits }),
+      ...(spec.origin === undefined ? {} : { offsetOrigin: spec.origin }),
+      ...(spec.opacity === undefined ? {} : { opacity: spec.opacity })
+    });
+  }
   return new Icon({
     src: spec.src,
     ...(spec.size === undefined ? {} : { size: [...spec.size] }),
@@ -582,7 +644,14 @@ function calloutTextSpec(spec: TextSpec, text: string): TextSpec {
 }
 
 /** 编译放置在线上的单个箭头装饰。 */
-function compileArrow(decoration: ArrowDecorationSpec, arrow: ArrowPoint, inheritedColor: Color | undefined, viewRotation: number, zIndex?: number): Style {
+function compileArrow(
+  decoration: ArrowDecorationSpec,
+  arrow: ArrowPoint,
+  inheritedColor: Color | undefined,
+  viewRotation: number,
+  zIndex?: number,
+  resolveIconImage?: FrozenIconImageResolver
+): Style {
   const geometry = new Point([...arrow.coordinate]);
   const image =
     decoration.symbol === undefined
@@ -600,7 +669,8 @@ function compileArrow(decoration: ArrowDecorationSpec, arrow: ArrowPoint, inheri
             rotateWithView: decoration.symbol.rotateWithView ?? true
           },
           viewRotation,
-          -arrow.angle
+          -arrow.angle,
+          resolveIconImage
         );
   return new Style({ geometry, image, ...(zIndex === undefined ? {} : { zIndex }) });
 }

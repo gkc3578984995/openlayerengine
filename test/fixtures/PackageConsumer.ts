@@ -30,6 +30,7 @@ import type {
   PrintLegendLayoutSpec,
   PrintSession,
   PrintSpec,
+  PrintStructuredLegendSymbol,
   ShapeInput,
   StyleService,
   TransformService,
@@ -64,6 +65,11 @@ const overlays: OverlayService = earth.overlays;
 const view: ViewService = earth.view;
 const print: PrintFacade = earth.print;
 const printLegendLayout: PrintLegendLayoutSpec = { position: 'bottom-right', columns: 2 };
+const printStructuredLegendSymbol: PrintStructuredLegendSymbol = {
+  kind: 'structured',
+  shapeType: 'polygon',
+  style: { fill: { type: 'pattern', pattern: 'cross', color: '#1677ff', backgroundColor: '#ffffff' } }
+};
 const printSpec: PrintSpec = {
   range: { source: { mode: 'view' }, scale: { mode: 'fixed', denominator: 50_000 } },
   paper: { size: { widthMm: 260, heightMm: 180 }, orientation: 'landscape', marginMm: 10, dpi: 150 },
@@ -103,6 +109,7 @@ void [
   view,
   print,
   printLegendLayout,
+  printStructuredLegendSymbol,
   printSpec,
   printSession,
   PrintError,

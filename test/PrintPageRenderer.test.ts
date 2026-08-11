@@ -243,6 +243,33 @@ describe('PrintPageRenderer', () => {
     expect(() => new PrintPageRenderer(printPageTokens, canvasHarness().factory).render(renderInput('final', legend))).toThrow(/not preloaded/);
   });
 
+  it('composites a prepared structured graphic without approximating its StyleSpec in the page renderer', () => {
+    const graphic = { kind: 'structured-legend-graphic' } as unknown as CanvasImageSource;
+    const symbol = {
+      kind: 'structured' as const,
+      shapeType: 'polygon' as const,
+      style: {
+        fill: { type: 'pattern' as const, pattern: 'cross' as const, color: '#1677ff' },
+        strokes: [{ color: '#0f172a', width: 3 }]
+      }
+    };
+    const legend: PrintLegendResult = {
+      groups: [{ id: 'structured', title: '结构化符号' }],
+      items: [{ id: 'pattern', groupId: 'structured', label: '纹理面', symbol }],
+      sourceRevision: 1,
+      warnings: []
+    };
+    const harness = canvasHarness();
+    const resolveLegendImage = vi.fn((candidate) => (candidate.kind === 'structured' ? graphic : undefined));
+
+    new PrintPageRenderer(printPageTokens, harness.factory).render({ ...renderInput('final', legend), resolveLegendImage });
+
+    expect(resolveLegendImage).toHaveBeenCalledWith(symbol);
+    const operation = operationsNamed(harness, 'drawImage').find((candidate) => candidate.args[0] === graphic);
+    expect(operation?.args.slice(1)).toHaveLength(4);
+    expect(() => new PrintPageRenderer(printPageTokens, canvasHarness().factory).render(renderInput('final', legend))).toThrow(/not prepared/);
+  });
+
   it('lays out manual legend columns by row or column and applies background and asymmetric padding', () => {
     const legend: PrintLegendResult = {
       groups: [{ id: 'group', title: '' }],
@@ -469,6 +496,92 @@ describe('PrintPageRenderer', () => {
     for (const label of ['内部', '日期：2026-07-23', '签发人：张三', '规划成果图', '综合态势', '图例', '行动要素', '目标点（3）', '比例尺 1∶50000', 'N']) {
       expect(first).toContainEqual(expect.objectContaining({ font: textFonts.get(label), text: expect.stringContaining(label) }));
     }
+  });
+
+  it('includes top-level, inline-path, and manual Callout fonts from visible structured legend symbols', () => {
+    const renderer = new PrintPageRenderer(printPageTokens, canvasHarness().factory);
+    const legend: PrintLegendResult = {
+      groups: [
+        { id: 'visible', title: 'Visible' },
+        { id: 'hidden', title: 'Hidden', visible: false }
+      ],
+      items: [
+        {
+          id: 'structured',
+          groupId: 'visible',
+          label: 'Structured',
+          symbol: {
+            kind: 'structured',
+            shapeType: 'polyline',
+            style: {
+              text: {
+                text: 'Top label',
+                fontFamily: '"Top Sans"',
+                fontSize: 14,
+                fontWeight: 600,
+                fontStyle: 'italic'
+              },
+              linework: {
+                tracks: [{ offset: 0, stroke: { color: '#1677ff', width: 2 } }],
+                inlineText: {
+                  text: 'Path label',
+                  fontFamily: '"Path Sans"',
+                  fontSize: 12,
+                  fontWeight: 'bold',
+                  fontStyle: 'normal',
+                  fill: { type: 'solid', color: '#000000' },
+                  gapPadding: 2
+                }
+              }
+            }
+          }
+        },
+        {
+          id: 'callout',
+          groupId: 'visible',
+          label: 'Manual Callout',
+          symbol: {
+            kind: 'structured',
+            shapeType: 'callout',
+            style: {
+              text: { text: 'Callout label', font: '700 16px "Callout Sans"' },
+              callout: { sizeMode: 'screen' }
+            }
+          }
+        },
+        {
+          id: 'hidden-item',
+          groupId: 'visible',
+          label: 'Hidden item',
+          visible: false,
+          symbol: {
+            kind: 'structured',
+            shapeType: 'point',
+            style: { text: { text: 'Hidden item text', font: '12px "Hidden Item Sans"' } }
+          }
+        },
+        {
+          id: 'hidden-group-item',
+          groupId: 'hidden',
+          label: 'Hidden group item',
+          symbol: {
+            kind: 'structured',
+            shapeType: 'point',
+            style: { text: { text: 'Hidden group text', font: '12px "Hidden Group Sans"' } }
+          }
+        }
+      ],
+      sourceRevision: 1,
+      warnings: []
+    };
+
+    const samples = renderer.fontSamples({ ...renderInput(), legend });
+
+    expect(samples).toContainEqual({ font: 'italic 600 14px "Top Sans"', text: 'Top label' });
+    expect(samples).toContainEqual({ font: 'normal bold 12px "Path Sans"', text: 'Path label' });
+    expect(samples).toContainEqual({ font: '700 16px "Callout Sans"', text: 'Callout label' });
+    expect(samples.flatMap((sample) => sample.text)).not.toContain('Hidden item text');
+    expect(samples.flatMap((sample) => sample.text)).not.toContain('Hidden group text');
   });
 
   it('releases backing surfaces idempotently and destroys every retained surface', () => {

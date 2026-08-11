@@ -12,6 +12,7 @@ import type {
 } from '../../core/print/types.js';
 import { InvalidArgumentError, ObjectDisposedError, PrintError } from '../../core/errors.js';
 import { sanitizePrintSourceId, type PrintResourceDescriptor } from '../../core/print/PrintResourceSource.js';
+import type { InlinePathTextSpec, TextSpec } from '../../core/style/types.js';
 
 /** 由 composition root 注入的固定打印页视觉 token。 */
 export interface PrintPageTokens {
@@ -115,7 +116,7 @@ export interface PrintCanvasSurface {
 
 export type PrintCanvasFactory = (width: number, height: number) => PrintCanvasSurface;
 
-export type PrintLegendImageResolver = (symbol: Readonly<PrintIconLegendSymbol>) => CanvasImageSource | undefined;
+export type PrintLegendImageResolver = (symbol: Readonly<PrintLegendSymbolSpec>) => CanvasImageSource | undefined;
 
 export interface PrintLegendImageResources {
   readonly resolve: PrintLegendImageResolver;
@@ -264,6 +265,7 @@ export class PrintPageRenderer {
         sections.flatMap((section) => (section.title === undefined ? [] : [section.title.text])).join('\n')
       );
       addFontSample(samples, font(fonts.legendItemSizeMm, false, metrics), sections.flatMap((section) => section.items.map((row) => row.text)).join('\n'));
+      addStructuredLegendFontSamples(samples, sections);
     }
     const targetGroundMeters = (this.#tokens.footer.scaleBarTargetWidthMm * input.plan.range.denominator) / 1000;
     const groundMeters = niceGroundDistance(targetGroundMeters);
@@ -342,7 +344,7 @@ class LoadedLegendImageResources implements PrintLegendImageResources {
     this.#onDestroy = onDestroy;
   }
 
-  readonly resolve: PrintLegendImageResolver = (symbol) => (this.#destroyed ? undefined : this.#images.get(legendImageKey(symbol)));
+  readonly resolve: PrintLegendImageResolver = (symbol) => (this.#destroyed || symbol.kind !== 'icon' ? undefined : this.#images.get(legendImageKey(symbol)));
 
   destroy(): void {
     if (this.#destroyed) return;
@@ -708,7 +710,7 @@ function drawLegendSymbol(
       const halfStroke = mm(symbol.stroke.widthMm / 2, metrics);
       context.strokeRect(left + halfStroke, top + halfStroke, width - halfStroke * 2, height - halfStroke * 2);
     }
-  } else {
+  } else if (symbol.kind === 'icon') {
     const image = resolveImage?.(symbol);
     if (image !== undefined) {
       const icon = fitIconToLegendSlot(symbol.size, symbol.anchor, left, top, width, height);
@@ -727,6 +729,10 @@ function drawLegendSymbol(
     } else {
       throw new PrintError('resource-load-failed', 'Legend icon was not preloaded before page rendering');
     }
+  } else {
+    const image = resolveImage?.(symbol);
+    if (image === undefined) throw new PrintError('resource-load-failed', 'Structured legend graphic was not prepared before page rendering');
+    context.drawImage(image, left, top, width, height);
   }
   context.restore();
 }
@@ -1057,6 +1063,41 @@ function headerIssuer(layout: PrintLayoutSpec): string {
 function addFontSample(samples: PrintFontSample[], fontValue: string, text: string): void {
   if (text.length === 0) return;
   samples.push(Object.freeze({ font: fontValue, text }));
+}
+
+function addStructuredLegendFontSamples(samples: PrintFontSample[], sections: readonly LegendSection[]): void {
+  const textsByFont = new Map<string, string[]>();
+  for (const section of sections) {
+    for (const row of section.items) {
+      const symbol = row.item?.symbol;
+      if (symbol?.kind !== 'structured') continue;
+      const text = symbol.style.text;
+      if (text !== undefined && text.text.length > 0) appendFontText(textsByFont, structuredTextFont(text), text.text);
+      const inlineText = symbol.style.linework?.inlineText;
+      if (inlineText !== undefined && inlineText.text.length > 0) appendFontText(textsByFont, inlineTextFont(inlineText), inlineText.text);
+    }
+  }
+  for (const [fontValue, texts] of textsByFont) addFontSample(samples, fontValue, texts.join(''));
+}
+
+function appendFontText(samples: Map<string, string[]>, fontValue: string, text: string): void {
+  const texts = samples.get(fontValue);
+  if (texts === undefined) samples.set(fontValue, [text]);
+  else texts.push(text);
+}
+
+function structuredTextFont(text: Readonly<TextSpec>): string {
+  const split = text.fontFamily !== undefined || text.fontSize !== undefined || text.fontWeight !== undefined || text.fontStyle !== undefined;
+  if (!split) return text.font ?? '10px sans-serif';
+  const fontStyle = text.fontStyle ?? 'normal';
+  const fontWeight = text.fontWeight ?? 'normal';
+  const fontSize = typeof text.fontSize === 'number' ? `${text.fontSize}px` : (text.fontSize ?? '10px');
+  const fontFamily = text.fontFamily ?? 'sans-serif';
+  return `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
+}
+
+function inlineTextFont(text: Readonly<InlinePathTextSpec>): string {
+  return `${text.fontStyle} ${text.fontWeight} ${text.fontSize}px ${text.fontFamily}`;
 }
 
 function assertTextFits(context: PrintCanvasContext, text: string, availableWidth: number, subject: string): void {

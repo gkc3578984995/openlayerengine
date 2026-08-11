@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrintDialogAdapter } from '../src/adapters/dom/PrintDialogAdapter.js';
 import { PrintError } from '../src/core/errors.js';
-import type { PrintLegendResult, PrintSpec, PrintValidationReport } from '../src/core/print/types.js';
+import type { PrintLegendResult, PrintLegendSymbolSpec, PrintSpec, PrintValidationReport } from '../src/core/print/types.js';
+
+type TestLegendGraphicRenderer = NonNullable<ConstructorParameters<typeof PrintDialogAdapter>[0]['legendGraphicRenderer']>;
 
 class FakeClassList {
   readonly #owner: FakeElement;
@@ -71,6 +73,9 @@ class FakeElement {
   min = '';
   max = '';
   step = '';
+  accept = '';
+  multiple = false;
+  files: FileList | null = null;
   placeholder = '';
   src = '';
   alt = '';
@@ -80,6 +85,8 @@ class FakeElement {
   isConnected = true;
   clientWidth = 1200;
   clientHeight = 800;
+  width = 0;
+  height = 0;
   scrollTop = 0;
   scrollLeft = 0;
 
@@ -159,6 +166,14 @@ class FakeElement {
     return { left: 0, width: this.clientWidth };
   }
 
+  getContext(type: string): { drawImage: ReturnType<typeof vi.fn> } | null {
+    return type === '2d' ? { drawImage: vi.fn() } : null;
+  }
+
+  toDataURL(type?: string): string {
+    return type === 'image/png' ? 'data:image/png;base64,c3RhdGljLXBuZw==' : 'data:,';
+  }
+
   click(): void {
     this.clickCalls += 1;
     if (!this.disabled) this.dispatch('click');
@@ -231,6 +246,8 @@ class FakeImage {
   crossOrigin: string | null = null;
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
+  naturalWidth = 48;
+  naturalHeight = 32;
   #src = '';
   readonly requestedSources: string[] = [];
 
@@ -563,6 +580,166 @@ describe('PrintDialogAdapter', () => {
     adapter.destroy();
   });
 
+  it('shows structured automatic symbols as read-only Element styles and allows switching to a basic custom symbol', async () => {
+    const session = new FakeSession();
+    const source: PrintLegendSymbolSpec = {
+      kind: 'structured',
+      shapeType: 'polygon',
+      style: {
+        fill: { type: 'pattern', pattern: 'diagonal', color: '#16a34a', backgroundColor: '#dcfce7' },
+        strokes: [{ color: '#166534', width: 2 }],
+        text: { text: '地图文字不应进入图例' }
+      }
+    };
+    const structured = new Proxy(source, {
+      get(target, property, receiver) {
+        if (property === 'src') throw new Error('structured symbol must not be read as an icon');
+        return Reflect.get(target, property, receiver);
+      }
+    });
+    const base = legendFixture();
+    const items = base.items.map((item) =>
+      item.id === 'point' ? { ...item, label: '纹理区域', sourceKey: 'source:pattern|style:auto-a', symbol: structured } : item
+    );
+    session.legendResult = { ...base, items };
+    const legend = session.spec?.legend;
+    if (legend?.mode !== 'manual') throw new Error('Expected manual legend');
+    session.spec = { ...session.spec!, legend: { ...legend, items } };
+
+    const { adapter, target } = setup(session);
+    clickText(target, '4 手动图例');
+    let kind = byAria(target, '设置 纹理区域 的符号类型');
+    expect(kind.value).toBe('structured');
+    expect(allText(kind)).toContain('跟随 Element 样式');
+    expect(allText(target)).toContain('该符号跟随 Element 的图形主体样式');
+    expect(allText(target)).toContain('文字不会进入自动图例');
+    expect(byClass(target, 'ol-print-symbol-swatch--structured')).toBeDefined();
+
+    kind.value = 'polygon';
+    kind.dispatch('change');
+    await flush(3);
+    expect(manualSpec(session).items.find((item) => item.id === 'point')?.symbol).toMatchObject({ kind: 'polygon' });
+    kind = byAria(target, '设置 纹理区域 的符号类型');
+    expect(kind.value).toBe('polygon');
+    expect(allText(kind)).toContain('跟随 Element 样式');
+    const fill = symbolFieldControl(target, '纹理区域', '面填充颜色');
+    fill.value = '#abcdef';
+    fill.dispatch('change');
+    await flush(3);
+    expect(manualSpec(session).items.find((item) => item.id === 'point')?.symbol).toMatchObject({ kind: 'polygon', fill: { color: '#abcdef' } });
+
+    kind = byAria(target, '设置 纹理区域 的符号类型');
+    kind.value = 'structured';
+    kind.dispatch('change');
+    await flush(3);
+    expect(manualSpec(session).items.find((item) => item.id === 'point')).toMatchObject({
+      sourceKey: 'source:pattern|style:auto-a',
+      symbol: { kind: 'structured', shapeType: 'polygon' }
+    });
+    expect(byAria(target, '设置 纹理区域 的符号类型').value).toBe('structured');
+    expect(allText(target)).toContain('该符号跟随 Element 的图形主体样式');
+    adapter.destroy();
+  });
+
+  it('uses prepared structured rasters in the automatic list, paper legend and read-only structured editor', async () => {
+    const session = new FakeSession();
+    setStructuredLegend(session, '#16a34a');
+    const source = new FakeElement('canvas');
+    source.width = 128;
+    source.height = 64;
+    const resolve = vi.fn((symbol: Readonly<PrintLegendSymbolSpec>) => (symbol.kind === 'structured' ? (source as unknown as CanvasImageSource) : undefined));
+    const destroyResources = vi.fn();
+    const renderer: TestLegendGraphicRenderer = {
+      prepare: vi.fn(async () => ({ resolve, destroy: destroyResources }))
+    };
+    const { adapter, target } = setup(session, false, undefined, renderer);
+    await flush(5);
+
+    let rasters = descendants(target).filter((element) => element.classList.contains('ol-print-symbol-swatch--raster'));
+    expect(rasters.some((element) => hasAncestorClass(element, 'ol-print-paper__legend'))).toBe(true);
+    expect(rasters.every((element) => element.children.some((child) => child instanceof FakeElement && child.tagName === 'CANVAS'))).toBe(true);
+
+    clickText(target, '3 自动图例');
+    rasters = descendants(target).filter((element) => element.classList.contains('ol-print-symbol-swatch--raster'));
+    expect(rasters.some((element) => hasAncestorClass(element, 'ol-print-legend-list'))).toBe(true);
+    expect(rasters.some((element) => hasAncestorClass(element, 'ol-print-paper__legend'))).toBe(true);
+
+    clickText(target, '4 手动图例');
+    rasters = descendants(target).filter((element) => element.classList.contains('ol-print-symbol-swatch--raster'));
+    expect(rasters.some((element) => hasAncestorClass(element, 'ol-print-symbol-editor__follow'))).toBe(true);
+    expect(rasters.some((element) => hasAncestorClass(element, 'ol-print-paper__legend'))).toBe(true);
+    expect(resolve).toHaveBeenCalled();
+    adapter.destroy();
+    expect(destroyResources).toHaveBeenCalledOnce();
+  });
+
+  it('shows an explicit structured-raster error instead of treating a CSS approximation as successful', async () => {
+    const session = new FakeSession();
+    setStructuredLegend(session, '#16a34a');
+    const renderer: TestLegendGraphicRenderer = {
+      prepare: vi.fn(async () => {
+        throw new PrintError('resource-load-failed', 'legend raster failed');
+      })
+    };
+    const { adapter, target } = setup(session, false, undefined, renderer);
+    await flush(5);
+
+    const failed = descendants(target).filter((element) => element.classList.contains('ol-print-symbol-swatch--graphic-error'));
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.every((element) => element.textContent === '!' && element.getAttribute('aria-label')?.includes('生成失败'))).toBe(true);
+    expect(descendants(target).some((element) => element.classList.contains('ol-print-symbol-swatch--raster'))).toBe(false);
+    adapter.destroy();
+  });
+
+  it('cancels stale structured raster preparation, rejects late writes and releases resources on destroy', async () => {
+    const session = new FakeSession();
+    setStructuredLegend(session, '#111111');
+    const pending: Array<{
+      readonly signal: AbortSignal;
+      readonly resolve: (resources: Awaited<ReturnType<TestLegendGraphicRenderer['prepare']>>) => void;
+    }> = [];
+    const renderer: TestLegendGraphicRenderer = {
+      prepare: vi.fn(
+        (_legend, options) =>
+          new Promise((resolve) => {
+            pending.push({ signal: options.signal, resolve });
+          })
+      )
+    };
+    const { adapter } = setup(session, false, undefined, renderer);
+    expect(pending).toHaveLength(1);
+
+    setStructuredLegend(session, '#222222');
+    session.emit('validationchange');
+    expect(pending).toHaveLength(2);
+    expect(pending[0]?.signal.aborted).toBe(true);
+    const staleResolve = vi.fn(() => new FakeElement('canvas') as unknown as CanvasImageSource);
+    const destroyStale = vi.fn();
+    pending[0]?.resolve({ resolve: staleResolve, destroy: destroyStale });
+    await flush(4);
+    expect(destroyStale).toHaveBeenCalledOnce();
+    expect(staleResolve).not.toHaveBeenCalled();
+
+    const currentResolve = vi.fn(() => new FakeElement('canvas') as unknown as CanvasImageSource);
+    const destroyCurrent = vi.fn();
+    pending[1]?.resolve({ resolve: currentResolve, destroy: destroyCurrent });
+    await flush(4);
+    expect(currentResolve).toHaveBeenCalled();
+
+    setStructuredLegend(session, '#333333');
+    session.emit('validationchange');
+    expect(pending).toHaveLength(3);
+    adapter.destroy();
+    expect(pending[2]?.signal.aborted).toBe(true);
+    expect(destroyCurrent).toHaveBeenCalledOnce();
+    const lateResolve = vi.fn(() => new FakeElement('canvas') as unknown as CanvasImageSource);
+    const destroyLate = vi.fn();
+    pending[2]?.resolve({ resolve: lateResolve, destroy: destroyLate });
+    await flush(4);
+    expect(destroyLate).toHaveBeenCalledOnce();
+    expect(lateResolve).not.toHaveBeenCalled();
+  });
+
   it('edits point/line/polygon symbols and only commits icon fields after Image validation succeeds', async () => {
     const { adapter, session, target } = setup();
     clickText(target, '4 手动图例');
@@ -699,6 +876,180 @@ describe('PrintDialogAdapter', () => {
     adapter.destroy();
   });
 
+  it('uses a full-width responsive icon editor and converts a selected local image to an embedded static PNG', async () => {
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-icon');
+    const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    try {
+      const session = new FakeSession();
+      const { adapter, target } = setup(session);
+      clickText(target, '4 手动图例');
+      const kind = byAria(target, '设置 目标点 的符号类型');
+      kind.value = 'icon';
+      kind.dispatch('change');
+
+      const editor = byClass(target, 'ol-print-symbol-editor__icon');
+      expect(editor.parentElement?.classList.contains('ol-print-symbol-editor__details')).toBe(true);
+      expect(buttonText(target, '选择本地图片').classList.contains('ol-print-button--secondary')).toBe(true);
+      expect(buttonText(target, '验证并应用图标').classList.contains('ol-print-button--primary')).toBe(true);
+      const fileInput = byAria(target, '选择 目标点 的本地图片文件');
+      expect(fileInput).toMatchObject({ type: 'file', accept: 'image/*', multiple: false, tabIndex: -1 });
+      const file = { name: 'marker.webp', type: 'image/webp', size: 1024 } as File;
+      fileInput.files = {
+        0: file,
+        length: 1,
+        item: () => file
+      } as unknown as FileList;
+      fileInput.value = 'C:\\fakepath\\marker.webp';
+      fileInput.dispatch('change');
+      expect(editor.getAttribute('aria-busy')).toBe('true');
+      await flush(8);
+
+      expect(createObjectUrl).toHaveBeenCalledWith(file);
+      expect(revokeObjectUrl).toHaveBeenCalledWith('blob:local-icon');
+      expect(fileInput.value).toBe('');
+      expect(manualSpec(session).items.find((item) => item.id === 'point')?.symbol).toEqual({
+        kind: 'icon',
+        src: 'data:image/png;base64,c3RhdGljLXBuZw==',
+        size: [48, 32],
+        anchor: [0.5, 0.5]
+      });
+      expect(fieldControl(target, '图标地址')).toMatchObject({ value: '', placeholder: '已使用本地图片；输入地址可替换' });
+      expect(fieldControl(target, '跨域模式').disabled).toBe(true);
+      expect(allText(target)).toContain('本地图片：marker.webp（48 × 32）');
+      expect(byClass(target, 'ol-print-symbol-editor__thumbnail')).toMatchObject({
+        tagName: 'IMG',
+        src: 'data:image/png;base64,c3RhdGljLXBuZw==',
+        alt: 'marker.webp 缩略图'
+      });
+      const css = readFileSync('src/assets/style/print.scss', 'utf8');
+      expect(css).toContain('.ol-print-symbol-editor__details > .ol-print-symbol-editor__icon');
+      expect(css).toContain('grid-template-columns: repeat(4, minmax(0, 1fr));');
+      expect(css).toContain('@container ol-print-input (max-width: 560px)');
+      expect(css).toContain('@container ol-print-input (max-width: 360px)');
+      expect(css).toMatch(/\.ol-print-symbol-editor__thumbnail\s*\{[^}]*width:\s*36px;[^}]*height:\s*36px;/s);
+      adapter.destroy();
+    } finally {
+      createObjectUrl.mockRestore();
+      revokeObjectUrl.mockRestore();
+    }
+  });
+
+  it('rejects local icon files above the byte or decoded-pixel budgets without replacing the current symbol', async () => {
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:oversized-icon');
+    const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    try {
+      const session = new FakeSession();
+      const { adapter, target } = setup(session);
+      clickText(target, '4 手动图例');
+      const kind = byAria(target, '设置 目标点 的符号类型');
+      kind.value = 'icon';
+      kind.dispatch('change');
+      const fileInput = byAria(target, '选择 目标点 的本地图片文件');
+      const original = manualSpec(session).items.find((item) => item.id === 'point')?.symbol;
+
+      const tooLarge = { name: 'too-large.png', type: 'image/png', size: 5 * 1024 * 1024 + 1 } as File;
+      fileInput.files = { 0: tooLarge, length: 1, item: () => tooLarge } as unknown as FileList;
+      fileInput.dispatch('change');
+      await flush(3);
+      expect(allText(target)).toContain('图片文件不能超过 5 MiB');
+      expect(createObjectUrl).not.toHaveBeenCalled();
+      expect(manualSpec(session).items.find((item) => item.id === 'point')?.symbol).toEqual(original);
+
+      class OversizedImage extends FakeImage {
+        override naturalWidth = 5000;
+        override naturalHeight = 4000;
+      }
+      Object.defineProperty(globalThis, 'Image', { configurable: true, value: OversizedImage });
+      const tooManyPixels = { name: 'too-many-pixels.png', type: 'image/png', size: 1024 } as File;
+      fileInput.files = { 0: tooManyPixels, length: 1, item: () => tooManyPixels } as unknown as FileList;
+      fileInput.dispatch('change');
+      await flush(5);
+      expect(allText(target)).toContain('图片解码尺寸不能超过 1600 万像素');
+      expect(revokeObjectUrl).toHaveBeenCalledWith('blob:oversized-icon');
+      expect(manualSpec(session).items.find((item) => item.id === 'point')?.symbol).toEqual(original);
+      adapter.destroy();
+    } finally {
+      createObjectUrl.mockRestore();
+      revokeObjectUrl.mockRestore();
+    }
+  });
+
+  it('aborts superseded local icon decoding and releases every temporary Blob URL', async () => {
+    class PendingLocalImage {
+      static readonly instances: PendingLocalImage[] = [];
+      crossOrigin: string | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 24;
+      naturalHeight = 16;
+      #src = '';
+      readonly requestedSources: string[] = [];
+
+      constructor() {
+        PendingLocalImage.instances.push(this);
+      }
+
+      get src(): string {
+        return this.#src;
+      }
+
+      set src(value: string) {
+        this.#src = value;
+        if (value.length > 0) this.requestedSources.push(value);
+      }
+    }
+    Object.defineProperty(globalThis, 'Image', { configurable: true, value: PendingLocalImage });
+    const createObjectUrl = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValueOnce('blob:first-local-icon')
+      .mockReturnValueOnce('blob:second-local-icon')
+      .mockReturnValueOnce('blob:third-local-icon');
+    const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    try {
+      const session = new FakeSession();
+      const { adapter, target } = setup(session);
+      clickText(target, '4 手动图例');
+      const kind = byAria(target, '设置 目标点 的符号类型');
+      kind.value = 'icon';
+      kind.dispatch('change');
+      const original = manualSpec(session).items.find((item) => item.id === 'point')?.symbol;
+      const fileInput = byAria(target, '选择 目标点 的本地图片文件');
+      const first = { name: 'first.png', type: 'image/png', size: 100 } as File;
+      fileInput.files = { 0: first, length: 1, item: () => first } as unknown as FileList;
+      fileInput.dispatch('change');
+      const second = { name: 'second.png', type: 'image/png', size: 100 } as File;
+      fileInput.files = { 0: second, length: 1, item: () => second } as unknown as FileList;
+      fileInput.dispatch('change');
+      await flush(3);
+
+      expect(PendingLocalImage.instances[0]).toMatchObject({ src: '', requestedSources: ['blob:first-local-icon'] });
+      expect(revokeObjectUrl).toHaveBeenCalledWith('blob:first-local-icon');
+      expect(manualSpec(session).items.find((item) => item.id === 'point')?.symbol).toEqual(original);
+      PendingLocalImage.instances[1]?.onload?.();
+      await flush(5);
+      expect(manualSpec(session).items.find((item) => item.id === 'point')?.symbol).toEqual({
+        kind: 'icon',
+        src: 'data:image/png;base64,c3RhdGljLXBuZw==',
+        size: [24, 16],
+        anchor: [0.5, 0.5]
+      });
+      expect(revokeObjectUrl).toHaveBeenCalledWith('blob:second-local-icon');
+
+      const currentInput = byAria(target, '选择 目标点 的本地图片文件');
+      const third = { name: 'third.png', type: 'image/png', size: 100 } as File;
+      currentInput.files = { 0: third, length: 1, item: () => third } as unknown as FileList;
+      currentInput.dispatch('change');
+      expect(PendingLocalImage.instances[2]?.src).toBe('blob:third-local-icon');
+      adapter.destroy();
+      await flush(3);
+      expect(PendingLocalImage.instances[2]?.src).toBe('');
+      expect(revokeObjectUrl).toHaveBeenCalledWith('blob:third-local-icon');
+    } finally {
+      createObjectUrl.mockRestore();
+      revokeObjectUrl.mockRestore();
+    }
+  });
+
   it('times out pending icon validation and aborts every superseded or destroyed Image', async () => {
     class PendingImage {
       static readonly instances: PendingImage[] = [];
@@ -773,7 +1124,7 @@ describe('PrintDialogAdapter', () => {
     });
     const { adapter, target } = setup(session, true);
     clickText(target, '5 预览导出');
-    expect(buttonText(target, '导出 PNG').disabled).toBe(true);
+    expect(buttonText(target, '导出PNG').disabled).toBe(true);
     expect(allText(target)).toContain('比例尺适用范围提示：受投影影响，固定比例尺仅在打印中心准确。');
     expect(allText(target)).not.toContain('scale-valid-at-center');
     expect(allText(target)).not.toContain('Physical output scale');
@@ -781,7 +1132,7 @@ describe('PrintDialogAdapter', () => {
     const acknowledgement = byAria(target, '确认当前版本的打印警告');
     acknowledgement.checked = true;
     acknowledgement.dispatch('change');
-    expect(buttonText(target, '导出 PNG').disabled).toBe(false);
+    expect(buttonText(target, '导出PNG').disabled).toBe(false);
     clickText(target, '100%');
     expect(byClass(target, 'ol-print-dialog__preview').classList.contains('ol-print-dialog__preview--actual')).toBe(true);
     expect(buttonText(target, '100%').getAttribute('aria-pressed')).toBe('true');
@@ -793,18 +1144,18 @@ describe('PrintDialogAdapter', () => {
     });
     session.emit('validationchange');
     expect(byAria(target, '确认当前版本的打印警告').checked).toBe(false);
-    expect(buttonText(target, '导出 PNG').disabled).toBe(true);
+    expect(buttonText(target, '导出PNG').disabled).toBe(true);
 
     session.validation = validationFixture(9, {
       warnings: [{ code: 'animations-excluded', message: '动画已排除', requiresAcknowledgement: false }],
       canExport: false
     });
     session.emit('validationchange');
-    expect(buttonText(target, '导出 PNG').disabled).toBe(false);
+    expect(buttonText(target, '导出PNG').disabled).toBe(false);
     session.validation = validationFixture(10, { issues: [{ code: 'legend-overflow', message: '图例溢出' }], canPreview: false, canExport: true });
     session.emit('validationchange');
-    expect(buttonText(target, '导出 PNG').disabled).toBe(true);
-    expect(buttonText(target, '刷新最终预览').disabled).toBe(true);
+    expect(buttonText(target, '导出PNG').disabled).toBe(true);
+    expect(buttonText(target, '刷新').disabled).toBe(true);
     adapter.destroy();
   });
 
@@ -936,7 +1287,7 @@ describe('PrintDialogAdapter', () => {
       adapter = setupResult.adapter;
       clickText(setupResult.target, '5 预览导出');
 
-      clickText(setupResult.target, '导出 PNG');
+      clickText(setupResult.target, '导出PNG');
       await flush();
 
       expect(setupResult.session.export).toHaveBeenCalledWith({ format: 'png' });
@@ -993,39 +1344,28 @@ describe('PrintDialogAdapter', () => {
     adapter.destroy();
   });
 
-  it('keeps empty, non-finite and out-of-range numeric drafts invalid until a valid flush', async () => {
+  it('offers low, medium, high and ultra-high DPI presets and applies the selected value', async () => {
     const { adapter, session, target } = setup();
     expect(allText(target)).toContain('277 × 145 mm');
     expect(allText(target)).toContain('1200 × 848 px');
     expect(allText(target)).toContain('RGBA 内存');
-    session.preview.mockClear();
 
-    for (const invalidValue of ['', 'not-a-number', '601']) {
-      const dpi = fieldControl(target, 'DPI');
-      dpi.value = invalidValue;
-      dpi.dispatch('input');
-      expect(dpi.getAttribute('aria-invalid')).toBe('true');
-      expect(allText(target)).toContain('DPI必须是 72 至 600 之间的有限数值');
-      expect(buttonText(target, '下一步：选择范围').disabled).toBe(true);
-      session.emit('validationchange');
-      const persisted = fieldControl(target, 'DPI');
-      expect(persisted.value).toBe(invalidValue);
-      expect(persisted.getAttribute('aria-invalid')).toBe('true');
-    }
-    await vi.advanceTimersByTimeAsync(500);
-    expect(session.preview).not.toHaveBeenCalled();
-
-    const repaired = fieldControl(target, 'DPI');
-    repaired.focus();
-    repaired.value = '300';
-    repaired.dispatch('input');
-    await vi.advanceTimersByTimeAsync(120);
-    expect(session.spec?.paper.dpi).toBe(300);
-    expect(fakeDocument.activeElement).toBe(repaired);
-    expect(descendants(target)).toContain(repaired);
-    expect(allText(target)).not.toContain('当前表单尚未提交');
-    expect(buttonText(target, '下一步：选择范围').disabled).toBe(false);
-    repaired.dispatch('blur');
+    const dpi = fieldControl(target, 'DPI');
+    expect(dpi.tagName).toBe('SELECT');
+    expect(
+      dpi.children
+        .filter((child): child is FakeElement => child instanceof FakeElement && child.tagName === 'OPTION')
+        .map((option) => [option.value, allText(option)])
+    ).toEqual([
+      ['96', '低（96 DPI）'],
+      ['150', '中（150 DPI）'],
+      ['300', '高（300 DPI）'],
+      ['600', '超高（600 DPI）']
+    ]);
+    expect(dpi.value).toBe('150');
+    dpi.value = '600';
+    dpi.dispatch('change');
+    expect(session.spec?.paper.dpi).toBe(600);
     adapter.destroy();
   });
 
@@ -1097,6 +1437,50 @@ describe('PrintDialogAdapter', () => {
     adapter.destroy();
   });
 
+  it('renders one uniform margin field or four independent side fields, never both', () => {
+    const normalizedSession = new FakeSession();
+    normalizedSession.spec = {
+      ...normalizedSession.spec!,
+      paper: { ...normalizedSession.spec!.paper, marginMm: { top: 12, right: 12, bottom: 12, left: 12 } }
+    };
+    const { adapter, session, target } = setup(normalizedSession);
+    expect(optionalFieldControl(target, '统一边距（mm）')?.value).toBe('12');
+    for (const label of ['上边距（mm）', '右边距（mm）', '下边距（mm）', '左边距（mm）']) expect(optionalFieldControl(target, label)).toBeUndefined();
+
+    const mode = fieldControl(target, '边距模式');
+    mode.value = 'sides';
+    mode.dispatch('change');
+    expect(optionalFieldControl(target, '统一边距（mm）')).toBeUndefined();
+    for (const label of ['上边距（mm）', '右边距（mm）', '下边距（mm）', '左边距（mm）']) expect(fieldControl(target, label).value).toBe('12');
+    expect(session.spec?.paper.marginMm).toEqual({ top: 12, right: 12, bottom: 12, left: 12 });
+
+    const sidesMode = fieldControl(target, '边距模式');
+    sidesMode.value = 'uniform';
+    sidesMode.dispatch('change');
+    expect(fieldControl(target, '统一边距（mm）').value).toBe('12');
+    for (const label of ['上边距（mm）', '右边距（mm）', '下边距（mm）', '左边距（mm）']) expect(optionalFieldControl(target, label)).toBeUndefined();
+    adapter.destroy();
+  });
+
+  it('normalizes fixed scale and custom DPI when a spec enters the built-in UI', () => {
+    const session = new FakeSession();
+    session.spec = {
+      ...session.spec!,
+      range: { source: { mode: 'view' }, scale: { mode: 'fixed', denominator: 25_000 } },
+      paper: { ...session.spec!.paper, dpi: 580 }
+    };
+    const { adapter, target } = setup(session);
+
+    expect(session.spec?.range.scale).toEqual({ mode: 'fit' });
+    expect(session.spec?.paper.dpi).toBe(600);
+    expect(fieldControl(target, 'DPI').value).toBe('600');
+    expect(optionalFieldControl(target, '比例尺')).toBeUndefined();
+    expect(optionalFieldControl(target, '比例尺 1∶')).toBeUndefined();
+    expect(allText(target)).toContain('固定比例尺已切换为适配范围');
+    expect(allText(target)).toContain('DPI 已调整为最接近的 600 DPI 档位');
+    adapter.destroy();
+  });
+
   it('round-trips non-editable content and resource policies when only the title changes', () => {
     const session = new FakeSession();
     session.spec = {
@@ -1129,10 +1513,10 @@ describe('PrintDialogAdapter', () => {
     expect(fieldControl(target, '主标题').value).toBe('外部更新后的标题');
     expect(fieldControl(target, '副标题').value).toBe('外部副标题');
     const dpi = fieldControl(target, 'DPI');
-    dpi.value = '180';
+    dpi.value = '300';
     dpi.dispatch('change');
 
-    expect(session.spec?.paper.dpi).toBe(180);
+    expect(session.spec?.paper.dpi).toBe(300);
     expect(session.spec?.layout.title).toBe('外部更新后的标题');
     expect(session.spec?.layout.subtitle).toBe('外部副标题');
     adapter.destroy();
@@ -1277,15 +1661,20 @@ describe('PrintDialogAdapter', () => {
     adapter.destroy();
   });
 
-  it('hides automatic groups/items without deleting their source overrides across regeneration', async () => {
+  it('uses visibility checkboxes for automatic groups/items without rendering duplicate hide buttons', async () => {
     const { adapter, session, target } = setup();
     clickText(target, '4 手动图例');
-    clickAria(target, '从输出隐藏图例项 目标点');
+    expect(allText(target)).not.toContain('从输出隐藏');
+    const itemVisible = byAria(target, '显示图例项 目标点');
+    itemVisible.checked = false;
+    itemVisible.dispatch('change');
     await flush();
     expect(manualSpec(session).items.find((item) => item.id === 'point')).toMatchObject({ sourceKey: 'source:point', visible: false });
     expect(manualSpec(session).items).toHaveLength(3);
 
-    clickAria(target, '从输出隐藏分组 第一组');
+    const groupVisible = byAria(target, '显示图例分组 第一组');
+    groupVisible.checked = false;
+    groupVisible.dispatch('change');
     await flush();
     expect(manualSpec(session).groups.find((group) => group.id === 'g1')).toMatchObject({ visible: false });
     expect(manualSpec(session).items.filter((item) => item.groupId === 'g1')).toHaveLength(2);
@@ -1484,7 +1873,7 @@ describe('PrintDialogAdapter', () => {
       ['2 范围选择', '下一步：自动图例'],
       ['3 自动图例', '下一步：手动图例'],
       ['4 手动图例', '下一步：预览导出'],
-      ['5 预览导出', '浏览器打印']
+      ['5 预览导出', '打印']
     ] as const) {
       clickText(target, step);
       const content = byClass(target, 'ol-print-dialog__content');
@@ -1494,6 +1883,11 @@ describe('PrintDialogAdapter', () => {
       expect(directElements[1]?.classList.contains('ol-print-actions--footer')).toBe(true);
       expect(allText(directElements[1]!)).toContain(expectedAction);
     }
+    clickText(target, '5 预览导出');
+    const footer = byClass(target, 'ol-print-actions--footer');
+    expect(
+      footer.children.filter((child): child is FakeElement => child instanceof FakeElement && child.tagName === 'BUTTON').map((control) => allText(control))
+    ).toEqual(['返回图例', '刷新', '导出PNG', '打印']);
     const css = readFileSync('src/assets/style/print.scss', 'utf8');
     expect(css).toMatch(/\.ol-print-dialog__content\s*\{[^}]*display:\s*flex;[^}]*overflow:\s*hidden;/s);
     expect(css).toMatch(/\.ol-print-dialog__scroll\s*\{[^}]*gap:\s*18px;[^}]*padding:\s*22px;[^}]*overflow:\s*auto;/s);
@@ -1502,7 +1896,15 @@ describe('PrintDialogAdapter', () => {
   });
 
   it('keeps the desktop box-selection preview and exposes the map without narrow-preview controls', async () => {
-    const { adapter, target } = setup();
+    const { adapter, session, target } = setup();
+    await vi.advanceTimersByTimeAsync(160);
+    await flush();
+    session.preview.mockClear();
+    session.selectArea.mockImplementationOnce(async () => {
+      session.validation = validationFixture(2);
+      session.emit('validationchange', { type: 'validationchange', validation: session.validation, revision: 2 });
+      return planFixture().range;
+    });
     const range = fieldControl(target, '范围来源');
     range.value = 'box';
     range.dispatch('change');
@@ -1542,6 +1944,11 @@ describe('PrintDialogAdapter', () => {
     expect(selectionBoxRule).not.toMatch(/background|box-shadow/);
     expect(css).toMatch(/\.ol-print-selection-output\s*\{[^}]*border:\s*2px dashed[^}]*pointer-events:\s*none;/s);
     await flush();
+    await vi.advanceTimersByTimeAsync(159);
+    expect(session.preview).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(session.preview).toHaveBeenCalledTimes(1);
     adapter.destroy();
   });
 
@@ -1643,8 +2050,8 @@ describe('PrintDialogAdapter', () => {
     await flush();
     expect(allText(target)).toContain('更新失败：资源加载失败：字体尚未就绪');
     expect(allText(target)).toContain('当前显示 r1 草稿预览（继续显示旧版本）');
-    expect(buttonText(target, '重试资源并刷新').disabled).toBe(false);
-    expect(buttonText(target, '导出 PNG').disabled).toBe(true);
+    expect(buttonText(target, '刷新').disabled).toBe(false);
+    expect(buttonText(target, '导出PNG').disabled).toBe(true);
 
     session.preview.mockResolvedValueOnce({
       blob: new Blob(['final'], { type: 'image/png' }),
@@ -1654,7 +2061,7 @@ describe('PrintDialogAdapter', () => {
       plan: session.plan!,
       validation: session.validation
     });
-    clickText(target, '重试资源并刷新');
+    clickText(target, '刷新');
     await flush();
     expect(allText(target)).toContain('当前显示 r2 最终预览');
     adapter.destroy();
@@ -1719,13 +2126,15 @@ describe('PrintDialogAdapter', () => {
 function setup(
   session = new FakeSession(),
   embedded = false,
-  onDestroy?: () => void
+  onDestroy?: () => void,
+  legendGraphicRenderer?: TestLegendGraphicRenderer
 ): { adapter: PrintDialogAdapter; session: FakeSession; target: FakeElement } {
   const target = new FakeElement('div');
   const adapter = new PrintDialogAdapter({
     session: session as never,
     target: target as unknown as HTMLElement,
     capabilities: { pdf: true, browserPrint: true, limits: { minDpi: 72, maxDpi: 600 } },
+    ...(legendGraphicRenderer === undefined ? {} : { legendGraphicRenderer }),
     embedded,
     ...(onDestroy === undefined ? {} : { onDestroy })
   });
@@ -1764,6 +2173,23 @@ function legendFixture(): PrintLegendResult {
     sourceRevision: 1,
     warnings: []
   };
+}
+
+function setStructuredLegend(session: FakeSession, color: string): void {
+  const base = legendFixture();
+  const symbol: PrintLegendSymbolSpec = {
+    kind: 'structured',
+    shapeType: 'polygon',
+    style: {
+      fill: { type: 'pattern', pattern: 'diagonal', color, backgroundColor: '#ffffff' },
+      strokes: [{ color: '#0f172a', width: 2 }]
+    }
+  };
+  const items = base.items.map((item) => (item.id === 'point' ? { ...item, label: '纹理区域', symbol } : item));
+  session.legendResult = { ...base, items };
+  const legend = session.spec?.legend;
+  if (legend?.mode !== 'manual') throw new Error('Expected manual legend');
+  session.spec = { ...session.spec!, legend: { ...legend, groups: base.groups, items } };
 }
 
 function emptyLegendFixture(): PrintLegendResult {
@@ -1844,6 +2270,15 @@ function byClass(root: FakeElement, className: string): FakeElement {
   return result;
 }
 
+function hasAncestorClass(element: FakeElement, className: string): boolean {
+  let current = element.parentElement;
+  while (current !== null) {
+    if (current.classList.contains(className)) return true;
+    current = current.parentElement;
+  }
+  return false;
+}
+
 function buttonText(root: FakeElement, text: string): FakeElement {
   const result = descendants(root).find((element) => element.tagName === 'BUTTON' && allText(element) === text);
   if (result === undefined) throw new Error(`Missing button: ${text}`);
@@ -1859,10 +2294,14 @@ function clickAria(root: FakeElement, label: string): void {
 }
 
 function fieldControl(root: FakeElement, label: string): FakeElement {
-  const field = descendants(root).find((element) => element.classList.contains('ol-print-field') && allText(element).startsWith(label));
-  const control = field?.children.find((child): child is FakeElement => child instanceof FakeElement && ['INPUT', 'SELECT'].includes(child.tagName));
+  const control = optionalFieldControl(root, label);
   if (control === undefined) throw new Error(`Missing field: ${label}`);
   return control;
+}
+
+function optionalFieldControl(root: FakeElement, label: string): FakeElement | undefined {
+  const field = descendants(root).find((element) => element.classList.contains('ol-print-field') && allText(element).startsWith(label));
+  return field?.children.find((child): child is FakeElement => child instanceof FakeElement && ['INPUT', 'SELECT'].includes(child.tagName));
 }
 
 function symbolFieldControl(root: FakeElement, itemLabel: string, label: string): FakeElement {

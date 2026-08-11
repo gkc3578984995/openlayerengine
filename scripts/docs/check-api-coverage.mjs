@@ -22,8 +22,8 @@ function findMethod(type, name) {
   return type.methods.find((method) => method.name === name);
 }
 
-const expectedCounts = { class: 12, interface: 137, typeAlias: 75 };
-assert(model.apiCatalog.length === 224, `公开类型目录数量应为 224，实际为 ${model.apiCatalog.length}`);
+const expectedCounts = { class: 12, interface: 138, typeAlias: 75 };
+assert(model.apiCatalog.length === 225, `公开类型目录数量应为 225，实际为 ${model.apiCatalog.length}`);
 for (const [kind, expected] of Object.entries(expectedCounts)) {
   const actual = model.apiCatalog.filter((entry) => entry.kind === kind).length;
   assert(actual === expected, `${kind} 数量应为 ${expected}，实际为 ${actual}`);

@@ -3,6 +3,8 @@ import type { ElementStore } from '../src/core/element/ElementStore.js';
 import type { LayerManager } from '../src/core/layer/LayerManager.js';
 import type { PrintPlan } from '../src/core/print/types.js';
 import type { PrintGeometryHitPort } from '../src/core/ports/PrintGeometryHitPort.js';
+import type { ShapeRegistry } from '../src/core/shape/ShapeRegistry.js';
+import { createNativeStyleRef } from '../src/core/style/types.js';
 import { PrintLegendBuilder } from '../src/services/print/PrintLegendBuilder.js';
 
 const plan: PrintPlan = {
@@ -40,11 +42,22 @@ describe('PrintLegendBuilder', () => {
 
     expect(result.groups).toEqual([{ id: 'layer:default', title: 'default', order: 0 }]);
     expect(result.items).toHaveLength(1);
-    expect(result.items[0]).toMatchObject({ label: '点标绘', count: 2, groupId: 'layer:default' });
+    expect(result.items[0]).toMatchObject({ label: '点标绘', count: 2, groupId: 'layer:default', symbol: { kind: 'structured', shapeType: 'point' } });
     expect(result.sourceRevision).toBe(7);
 
     const withoutCounts = builder.generate(plan, { mode: 'auto', showCounts: false });
     expect(withoutCounts.items[0]).not.toHaveProperty('count');
+  });
+
+  it('uses the registered Shape legend profile as the automatic label source', () => {
+    const builder = new PrintLegendBuilder({
+      store: { query: () => [element('profiled', true)] } as unknown as ElementStore,
+      layers: { query: () => [{ kind: 'vector', id: 'default', visible: true, opacity: 1, wrapX: true, declutter: false }] } as unknown as LayerManager,
+      geometryHit: { intersectsFootprint: () => true, renderOrderOf: () => 0 },
+      shapes: { get: () => ({ legend: { label: '规范点' } }) } as unknown as ShapeRegistry
+    });
+
+    expect(builder.generate(plan).items[0]?.label).toBe('规范点');
   });
 
   it('resolves only spatial-index candidates and evaluates each candidate Style hit once', () => {
@@ -185,7 +198,7 @@ describe('PrintLegendBuilder', () => {
     expect(changed.warnings.map((warning) => warning.code)).toContain('legend-source-changed');
   });
 
-  it('aggregates structured styles that cannot be represented without loss into an acknowledged placeholder', () => {
+  it('preserves pattern, sprite-offset, and tinted icon styles as structured legend symbols', () => {
     const elements = [
       {
         ...element('pattern', true),
@@ -210,12 +223,29 @@ describe('PrintLegendBuilder', () => {
 
     const result = builder.generate(plan, { mode: 'auto', showCounts: true });
 
-    expect(result.items).toHaveLength(1);
-    expect(result.items[0]).toMatchObject({ label: '动态样式（无法自动解析）', count: 4, symbol: { kind: 'line' } });
-    expect(result.warnings).toEqual([expect.objectContaining({ code: 'unknown-dynamic-style', subject: 'default', requiresAcknowledgement: true })]);
+    expect(result.items).toHaveLength(3);
+    expect(result.items.map((item) => item.symbol)).toEqual([
+      {
+        kind: 'structured',
+        shapeType: 'polygon',
+        style: { fill: { type: 'pattern', pattern: 'cross', color: '#ef4444', backgroundColor: '#ffffff' } }
+      },
+      {
+        kind: 'structured',
+        shapeType: 'point',
+        style: { symbol: { type: 'icon', src: '/markers.png', size: [24, 24], offset: [48, 0] } }
+      },
+      {
+        kind: 'structured',
+        shapeType: 'point',
+        style: { symbol: { type: 'icon', src: '/marker.png', size: [24, 24], color: '#22c55e' } }
+      }
+    ]);
+    expect(result.items.map((item) => item.count)).toEqual([1, 1, 1]);
+    expect(result.warnings).toEqual([]);
   });
 
-  it('keeps a directly representable icon as an icon legend item', () => {
+  it('keeps a directly representable icon in the same structured style path', () => {
     const elements = [
       {
         ...element('icon', true),
@@ -238,8 +268,98 @@ describe('PrintLegendBuilder', () => {
 
     const result = builder.generate(plan);
 
-    expect(result.items[0]?.symbol).toEqual({ kind: 'icon', src: '/marker.png', size: [32, 20], anchor: [0.5, 1], crossOrigin: 'anonymous' });
+    expect(result.items[0]?.symbol).toEqual({
+      kind: 'structured',
+      shapeType: 'point',
+      style: {
+        symbol: { type: 'icon', src: '/marker.png', size: [32, 20], anchor: [0.5, 1], crossOrigin: 'anonymous' }
+      }
+    });
     expect(result.warnings).toEqual([]);
+  });
+
+  it('removes Element text before visibility and fingerprinting without mutating the stored styles', () => {
+    const lineworkStyle = (text: string, label: string) => ({
+      text: { text: label, fill: { type: 'solid' as const, color: '#111827' } },
+      linework: {
+        tracks: [{ offset: 0, stroke: { color: '#ef4444', width: 3 } }],
+        inlineText: {
+          text,
+          placement: { kind: 'repeat' as const, spacing: 80 },
+          fontFamily: 'sans-serif',
+          fontSize: 12,
+          fontWeight: 'bold' as const,
+          fontStyle: 'normal' as const,
+          fill: { type: 'solid' as const, color: '#ffffff' },
+          gapPadding: 3
+        }
+      }
+    });
+    const firstStyle = lineworkStyle('一号道路', '道路一');
+    const secondStyle = lineworkStyle('二号道路', '道路二');
+    const elements = [
+      { ...element('route-a', true), type: 'polyline' as const, style: firstStyle },
+      { ...element('route-b', true), type: 'polyline' as const, style: secondStyle },
+      {
+        ...element('inline-only', true),
+        type: 'polyline' as const,
+        style: { linework: { tracks: [], inlineText: lineworkStyle('仅文字', '忽略').linework.inlineText } }
+      },
+      { ...element('text-only', true), style: { text: { text: '仅文字' } } },
+      {
+        ...element('callout', true),
+        type: 'callout' as const,
+        style: { fill: { type: 'solid' as const, color: '#ffffff' }, strokes: [{ color: '#1677ff', width: 2 }] }
+      }
+    ];
+    const intersectsFootprint = vi.fn(() => true);
+    const builder = new PrintLegendBuilder({
+      store: { query: () => elements } as unknown as ElementStore,
+      layers: { query: () => [{ kind: 'vector', id: 'default', visible: true, opacity: 1, wrapX: true, declutter: false }] } as unknown as LayerManager,
+      geometryHit: { intersectsFootprint, renderOrderOf: (id) => elements.findIndex((item) => item.id === id) }
+    });
+
+    const result = builder.generate(plan, { mode: 'auto', showCounts: true });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ label: '线标绘', count: 2, symbol: { kind: 'structured', shapeType: 'polyline' } });
+    const symbol = result.items[0]?.symbol;
+    if (symbol?.kind !== 'structured') throw new Error('missing structured legend fixture');
+    expect(symbol.style).toEqual({ linework: { tracks: [{ offset: 0, stroke: { color: '#ef4444', width: 3 } }] } });
+    expect(Object.isFrozen(symbol.style)).toBe(true);
+    expect(Object.isFrozen(symbol.style.linework?.tracks)).toBe(true);
+    expect(symbol.style.linework).not.toBe(firstStyle.linework);
+    expect(firstStyle.text.text).toBe('道路一');
+    expect(firstStyle.linework.inlineText.text).toBe('一号道路');
+    expect(secondStyle.text.text).toBe('道路二');
+    expect(secondStyle.linework.inlineText.text).toBe('二号道路');
+    firstStyle.linework.tracks[0]!.stroke.color = '#22c55e';
+    expect(symbol.style.linework?.tracks[0]?.stroke.color).toBe('#ef4444');
+    expect(intersectsFootprint.mock.calls.map(([id]) => id)).toEqual(['route-a', 'route-b']);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('keeps nativeStyle as the only dynamic placeholder boundary and excludes callouts', () => {
+    const nativeStyle = createNativeStyleRef();
+    const elements = [
+      { ...element('native', true), style: nativeStyle },
+      { ...element('native-callout', true), type: 'callout' as const, style: nativeStyle }
+    ];
+    const intersectsFootprint = vi.fn(() => true);
+    const builder = new PrintLegendBuilder({
+      store: { query: () => elements } as unknown as ElementStore,
+      layers: { query: () => [{ kind: 'vector', id: 'default', visible: true, opacity: 1, wrapX: true, declutter: false }] } as unknown as LayerManager,
+      geometryHit: { intersectsFootprint, renderOrderOf: (id) => elements.findIndex((item) => item.id === id) }
+    });
+
+    const result = builder.generate(plan, { mode: 'auto', showCounts: true });
+
+    expect(result.items).toEqual([
+      expect.objectContaining({ label: '动态样式（无法自动解析）', count: 1, symbol: { kind: 'line', stroke: expect.any(Object) } })
+    ]);
+    expect(result.warnings).toEqual([expect.objectContaining({ code: 'unknown-dynamic-style', subject: 'default', requiresAcknowledgement: true })]);
+    expect(intersectsFootprint).toHaveBeenCalledOnce();
+    expect(intersectsFootprint.mock.calls[0]?.[0]).toBe('native');
   });
 
   it('excludes Element sources from fully transparent layers', () => {
@@ -312,7 +432,31 @@ describe('PrintLegendBuilder', () => {
 
     const result = builder.generate(plan);
 
-    expect(result.items.map((item) => (item.symbol.kind === 'point' ? item.symbol.fill?.color : undefined))).toEqual(['#22c55e', '#ef4444']);
+    expect(
+      result.items.map((item) =>
+        item.symbol.kind === 'structured' && item.symbol.style.symbol?.type === 'circle' ? item.symbol.style.symbol.fill?.color : undefined
+      )
+    ).toEqual(['#22c55e', '#ef4444']);
+  });
+
+  it('uses zIndex only for ordering and not for structured legend grouping or source identity', () => {
+    const base = {
+      symbol: { type: 'circle' as const, radius: 5, fill: { type: 'solid' as const, color: '#1677ff' } }
+    };
+    const elements = [
+      { ...element('low', true), style: { ...base, zIndex: 0 } },
+      { ...element('high', true), style: { ...base, zIndex: 100 } }
+    ];
+    const builder = new PrintLegendBuilder({
+      store: { query: () => elements } as unknown as ElementStore,
+      layers: { query: () => [{ kind: 'vector', id: 'default', visible: true, opacity: 1, wrapX: true, declutter: false }] } as unknown as LayerManager,
+      geometryHit: { intersectsFootprint: () => true, renderOrderOf: (id) => elements.findIndex((item) => item.id === id) }
+    });
+
+    const result = builder.generate(plan);
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ count: 2, symbol: { kind: 'structured', style: base } });
   });
 
   it('retains only lightweight identities needed by a dormant manual source', () => {
@@ -452,6 +596,25 @@ describe('PrintLegendBuilder', () => {
         style: { strokes: [{ color: '#1677ff', width: 0 }] }
       },
       {
+        ...element('linework-transparent', true),
+        type: 'polyline' as const,
+        style: {
+          linework: {
+            tracks: [{ offset: 0, stroke: { color: 'transparent', width: 3 } }],
+            casing: { color: '#00000000', type: 'outer' as const, width: 2 },
+            contour: { kind: 'open' as const }
+          }
+        }
+      },
+      {
+        ...element('arrow-inherits-transparent-stroke', true),
+        type: 'polyline' as const,
+        style: {
+          strokes: [{ color: 'transparent', width: 3 }],
+          decorations: [{ type: 'arrow' as const, placement: 'end' as const }]
+        }
+      },
+      {
         ...element('point-transparent', true),
         style: { symbol: { type: 'circle' as const, radius: 5, fill: { type: 'solid' as const, color: [0, 0, 0, 0] as [number, number, number, number] } } }
       },
@@ -477,7 +640,7 @@ describe('PrintLegendBuilder', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it('keeps visible text as an acknowledged dynamic source when its base symbol is transparent', () => {
+  it('skips visible text when its non-text base symbol is transparent', () => {
     const elements = [
       {
         ...element('text-over-transparent-symbol', true),
@@ -495,10 +658,29 @@ describe('PrintLegendBuilder', () => {
 
     const result = builder.generate(plan);
 
-    expect(result.items).toEqual([
-      expect.objectContaining({ label: expect.stringContaining('动态样式'), symbol: { kind: 'line', stroke: expect.any(Object) } })
-    ]);
-    expect(result.warnings).toEqual([expect.objectContaining({ code: 'unknown-dynamic-style', requiresAcknowledgement: true })]);
+    expect(result.items).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('does not invent a Circle legend body from path decorations that the active renderer cannot place', () => {
+    const elements = [
+      {
+        ...element('circle-decoration-only', true),
+        type: 'circle' as const,
+        geometry: { type: 'circle' as const, center: [10, 10] as [number, number], radius: 5 },
+        style: { decorations: [{ type: 'arrow' as const, placement: 'end' as const }] }
+      }
+    ];
+    const builder = new PrintLegendBuilder({
+      store: { query: () => elements } as unknown as ElementStore,
+      layers: { query: () => [{ kind: 'vector', id: 'default', visible: true, opacity: 1, wrapX: true, declutter: false }] } as unknown as LayerManager,
+      geometryHit: { intersectsFootprint: () => true, renderOrderOf: () => 0 }
+    });
+
+    const result = builder.generate(plan);
+
+    expect(result.items).toEqual([]);
+    expect(result.warnings).toEqual([]);
   });
 });
 

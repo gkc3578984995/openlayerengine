@@ -1,25 +1,36 @@
+import { cloneCoreState } from '../../core/common/clone.js';
 import type { Color } from '../../core/common/types.js';
 import type { ElementStore } from '../../core/element/ElementStore.js';
 import type { ElementState } from '../../core/element/types.js';
 import type { LayerManager } from '../../core/layer/LayerManager.js';
 import type {
-  PrintLegendFillSpec,
   PrintLegendGroup,
   PrintLegendItem,
   PrintLegendResult,
   PrintLegendSpec,
-  PrintLegendStrokeSpec,
   PrintLegendSymbolSpec,
   PrintPlan,
   PrintWarning
 } from '../../core/print/types.js';
 import type { PrintGeometryHitPort } from '../../core/ports/PrintGeometryHitPort.js';
-import { isNativeStyleRef, type PatternFillSpec, type SolidFillSpec, type StrokeSpec, type StyleSpec } from '../../core/style/types.js';
+import type { ShapeRegistry } from '../../core/shape/ShapeRegistry.js';
+import { shapePathContours } from '../../core/shape/types.js';
+import {
+  isNativeStyleRef,
+  type IconSymbolSpec,
+  type LineworkSpec,
+  type PathGlyphSpec,
+  type PatternFillSpec,
+  type SolidFillSpec,
+  type StrokeSpec,
+  type StyleSpec
+} from '../../core/style/types.js';
 
 export interface PrintLegendBuilderOptions {
   readonly store: ElementStore;
   readonly layers: LayerManager;
   readonly geometryHit: PrintGeometryHitPort;
+  readonly shapes?: ShapeRegistry;
 }
 
 interface LegendSourceBucket {
@@ -54,6 +65,7 @@ export class PrintLegendBuilder {
   readonly #store: ElementStore;
   readonly #layers: LayerManager;
   readonly #geometryHit: PrintGeometryHitPort;
+  readonly #shapes: ShapeRegistry | undefined;
   readonly #sourceRecords = new Map<string, LegendSourceRecord>();
   #nextSourceId = 0;
 
@@ -61,6 +73,7 @@ export class PrintLegendBuilder {
     this.#store = options.store;
     this.#layers = options.layers;
     this.#geometryHit = options.geometryHit;
+    this.#shapes = options.shapes;
   }
 
   generate(plan: Readonly<PrintPlan>, spec: Readonly<PrintLegendSpec> = { mode: 'auto' }): PrintLegendResult {
@@ -103,23 +116,26 @@ export class PrintLegendBuilder {
             const element = this.#store.resolve(elementId);
             return element === undefined ? [] : [element];
           });
+    const legendStyles = new Map<string, Readonly<StyleSpec>>();
     const candidates = spatialCandidates
-      .filter(
-        (element) =>
-          element.visible &&
-          visibleLayerIds.has(element.layerId) &&
-          isElementStylePotentiallyVisible(element) &&
-          (this.#geometryHit.isVisibleAt === undefined
-            ? this.#geometryHit.intersectsFootprint(element.id, plan.range.footprint, plan.range.resolution, presentationFrame)
-            : this.#geometryHit.isVisibleAt(element.id, plan.range.resolution, plan.range.footprint, presentationFrame))
-      )
+      .filter((element) => {
+        if (!element.visible || !visibleLayerIds.has(element.layerId) || element.type === 'callout') return false;
+        if (!isNativeStyleRef(element.style)) {
+          const legendStyle = createLegendStyleSnapshot(element.style);
+          if (!isElementStylePotentiallyVisible(element.type, legendStyle)) return false;
+          legendStyles.set(element.id, legendStyle);
+        }
+        return this.#geometryHit.isVisibleAt === undefined
+          ? this.#geometryHit.intersectsFootprint(element.id, plan.range.footprint, plan.range.resolution, presentationFrame)
+          : this.#geometryHit.isVisibleAt(element.id, plan.range.resolution, plan.range.footprint, presentationFrame);
+      })
       .sort(
         (left, right) =>
           (layerOrder.get(left.layerId) ?? 0) - (layerOrder.get(right.layerId) ?? 0) ||
           styleZIndex(left) - styleZIndex(right) ||
           this.#geometryHit.renderOrderOf(left.id) - this.#geometryHit.renderOrderOf(right.id)
       );
-    const sources = this.#reconcileSources(candidates, retainedIdentities);
+    const sources = this.#reconcileSources(candidates, legendStyles, retainedIdentities);
     const sourceByElement = new Map(sources.flatMap((source) => source.elements.map((element) => [element.id, source] as const)));
     const groups = new Map<string, PrintLegendGroup>();
     const merged = new Map<string, PrintLegendItem>();
@@ -172,8 +188,12 @@ export class PrintLegendBuilder {
     });
   }
 
-  #reconcileSources(elements: readonly Readonly<ElementState>[], retainedIdentities: ReadonlySet<string>): readonly LegendSource[] {
-    const buckets = createSourceBuckets(elements, this.#store, this.#layers);
+  #reconcileSources(
+    elements: readonly Readonly<ElementState>[],
+    legendStyles: ReadonlyMap<string, Readonly<StyleSpec>>,
+    retainedIdentities: ReadonlySet<string>
+  ): readonly LegendSource[] {
+    const buckets = createSourceBuckets(elements, legendStyles, this.#store, this.#layers, this.#shapes);
     const assigned = new Set<string>();
     const sources: LegendSource[] = [];
     for (const bucket of buckets) {
@@ -222,7 +242,13 @@ export class PrintLegendBuilder {
   }
 }
 
-function createSourceBuckets(elements: readonly Readonly<ElementState>[], store: ElementStore, layers: LayerManager): readonly LegendSourceBucket[] {
+function createSourceBuckets(
+  elements: readonly Readonly<ElementState>[],
+  legendStyles: ReadonlyMap<string, Readonly<StyleSpec>>,
+  store: ElementStore,
+  layers: LayerManager,
+  shapes: ShapeRegistry | undefined
+): readonly LegendSourceBucket[] {
   const buckets = new Map<
     string,
     {
@@ -239,13 +265,14 @@ function createSourceBuckets(elements: readonly Readonly<ElementState>[], store:
     }
   >();
   for (const element of elements) {
-    const automaticSymbol = isNativeStyleRef(element.style) ? undefined : symbolFromStyle(element, element.style);
-    const dynamic = automaticSymbol === undefined;
+    const dynamic = isNativeStyleRef(element.style);
     const type = dynamic ? 'dynamic-style' : element.type;
-    const symbol: PrintLegendSymbolSpec = automaticSymbol ?? {
-      kind: 'line',
-      stroke: { color: '#7c3aed', widthMm: 0.5, dashMm: [1.2, 0.8] }
-    };
+    const legendStyle = dynamic ? undefined : legendStyles.get(element.id);
+    if (!dynamic && legendStyle === undefined) continue;
+    const symbol: PrintLegendSymbolSpec =
+      legendStyle === undefined
+        ? { kind: 'line', stroke: { color: '#7c3aed', widthMm: 0.5, dashMm: [1.2, 0.8] } }
+        : { kind: 'structured', shapeType: element.type, style: legendStyle };
     const fingerprint = stableString(symbol);
     const key = `${element.layerId}|${type}|${fingerprint}`;
     let bucket = buckets.get(key);
@@ -256,7 +283,7 @@ function createSourceBuckets(elements: readonly Readonly<ElementState>[], store:
         layerGeneration: layerGeneration.identity,
         ...(layerGeneration.key === undefined ? {} : { layerGenerationKey: layerGeneration.key }),
         type,
-        label: dynamic ? '动态样式（无法自动解析）' : shapeLabel(element.type),
+        label: dynamic ? '动态样式（无法自动解析）' : (shapes?.get(element.type).legend?.label ?? shapeLabel(element.type)),
         symbol,
         fingerprint,
         elements: [],
@@ -375,81 +402,75 @@ function sourceStyleOf(sourceKey: string | undefined): string | undefined {
   return marker < 0 ? undefined : sourceKey.slice(marker + 7);
 }
 
-function symbolFromStyle(element: Readonly<ElementState>, style: Readonly<StyleSpec>): PrintLegendSymbolSpec | undefined {
-  if ((style.decorations?.length ?? 0) > 0 || style.linework !== undefined) return undefined;
-  if (element.type === 'point' && style.symbol?.type === 'icon') {
-    if (!isIconPotentiallyVisible(style.symbol) || !isSimpleIcon(style.symbol)) return undefined;
-    return {
-      kind: 'icon',
-      src: style.symbol.src,
-      size: Object.freeze([...style.symbol.size]),
-      anchor: Object.freeze(style.symbol.anchor === undefined ? [0.5, 0.5] : [...style.symbol.anchor]),
-      ...(style.symbol.crossOrigin === 'anonymous' || style.symbol.crossOrigin === 'use-credentials' ? { crossOrigin: style.symbol.crossOrigin } : {})
-    };
+function createLegendStyleSnapshot(style: Readonly<StyleSpec>): Readonly<StyleSpec> {
+  const cloned = cloneCoreState(style);
+  const snapshot: StyleSpec = { ...cloned };
+  delete snapshot.text;
+  delete snapshot.zIndex;
+  if (cloned.linework !== undefined) {
+    const linework: LineworkSpec = { ...cloned.linework };
+    delete linework.inlineText;
+    if (hasNonTextLinework(linework)) snapshot.linework = linework;
+    else delete snapshot.linework;
   }
-  if (element.type === 'point') {
-    const symbol = style.symbol?.type === 'circle' ? style.symbol : undefined;
-    if (
-      symbol === undefined ||
-      !isSimpleFill(symbol.fill) ||
-      !isSimpleStroke(symbol.stroke) ||
-      (!isFillPotentiallyVisible(symbol.fill, symbol.stroke?.color ?? lastExplicitStrokeColor(style.strokes)) && !isStrokePotentiallyVisible(symbol.stroke))
-    )
-      return undefined;
-    return {
-      kind: 'point',
-      radiusMm: Math.max(0.8, Math.min(4, (symbol?.radius ?? 5) * 0.264583)),
-      ...(symbol.fill === undefined || !isFillPotentiallyVisible(symbol.fill, symbol.stroke?.color ?? lastExplicitStrokeColor(style.strokes))
-        ? {}
-        : { fill: legendFill(symbol.fill) }),
-      ...(symbol.stroke === undefined || !isStrokePotentiallyVisible(symbol.stroke) ? {} : { stroke: legendStroke(symbol.stroke) })
-    };
-  }
-  const strokes = style.strokes ?? [];
-  if (strokes.length > 1 || !strokes.every(isSimpleStroke)) return undefined;
-  const stroke = strokes.at(-1);
-  if (isLineShape(element.type)) {
-    if (stroke === undefined || !isStrokePotentiallyVisible(stroke)) return undefined;
-    return { kind: 'line', stroke: legendStroke(stroke) };
-  }
-  const inheritedColor = lastExplicitStrokeColor(style.strokes);
-  const visibleFill = isFillPotentiallyVisible(style.fill, inheritedColor);
-  const visibleStroke = isStrokePotentiallyVisible(stroke);
-  if (!isSimpleFill(style.fill) || (!visibleFill && !visibleStroke)) return undefined;
-  return {
-    kind: 'polygon',
-    ...(style.fill === undefined || !visibleFill ? {} : { fill: legendFill(style.fill) }),
-    ...(stroke === undefined || !visibleStroke ? {} : { stroke: legendStroke(stroke) })
-  };
+  return deepFreeze(snapshot);
 }
 
-function isElementStylePotentiallyVisible(element: Readonly<ElementState>): boolean {
-  if (isNativeStyleRef(element.style)) return true;
-  const style = element.style;
-  if ((style.decorations?.length ?? 0) > 0 || style.linework !== undefined || isTextPotentiallyVisible(style)) return true;
+function hasNonTextLinework(linework: Readonly<LineworkSpec>): boolean {
+  return (
+    linework.tracks.length > 0 ||
+    linework.casing !== undefined ||
+    linework.caps?.start !== undefined ||
+    linework.caps?.end !== undefined ||
+    (linework.decorations?.length ?? 0) > 0
+  );
+}
+
+function isElementStylePotentiallyVisible(type: ElementState['type'], style: Readonly<StyleSpec>): boolean {
+  const visibleLinework = style.linework !== undefined && isLineworkPotentiallyVisible(style.linework);
   const inheritedColor = lastExplicitStrokeColor(style.strokes);
-  if (element.type === 'point') {
+  const visibleDecoration =
+    shapePathContours[type] !== undefined &&
+    (style.decorations?.some((decoration) => isArrowDecorationPotentiallyVisible(decoration.symbol, inheritedColor)) ?? false);
+  if (type === 'point') {
     if (style.symbol?.type === 'icon') return isIconPotentiallyVisible(style.symbol);
     if (style.symbol?.type === 'circle') {
       return isFillPotentiallyVisible(style.symbol.fill, style.symbol.stroke?.color ?? inheritedColor) || isStrokePotentiallyVisible(style.symbol.stroke);
     }
     return false;
   }
-  if (isLineShape(element.type)) return (style.strokes ?? []).some(isStrokePotentiallyVisible);
-  return isFillPotentiallyVisible(style.fill, inheritedColor) || (style.strokes ?? []).some(isStrokePotentiallyVisible);
+  if (isLineShape(type)) {
+    return (style.strokes ?? []).some(isStrokePotentiallyVisible) || visibleDecoration || visibleLinework;
+  }
+  return isFillPotentiallyVisible(style.fill, inheritedColor) || (style.strokes ?? []).some(isStrokePotentiallyVisible) || visibleDecoration || visibleLinework;
 }
 
-function isTextPotentiallyVisible(style: Readonly<StyleSpec>): boolean {
-  const text = style.text;
-  if (text === undefined || text.text.length === 0) return false;
-  const inheritedColor = lastExplicitStrokeColor(style.strokes);
-  const foregroundVisible = text.fill === undefined || isFillPotentiallyVisible(text.fill, text.stroke?.color ?? inheritedColor);
+function isLineworkPotentiallyVisible(linework: Readonly<LineworkSpec>): boolean {
+  if (linework.tracks.some((track) => isStrokePotentiallyVisible(track.stroke))) return true;
+  if (linework.casing !== undefined && linework.casing.width !== 0 && !isKnownTransparentColor(linework.casing.color)) return true;
+  if (linework.caps?.start !== undefined && isGlyphPotentiallyVisible(linework.caps.start.glyph)) return true;
+  if (linework.caps?.end !== undefined && isGlyphPotentiallyVisible(linework.caps.end.glyph)) return true;
   return (
-    foregroundVisible ||
-    isStrokePotentiallyVisible(text.stroke) ||
-    isFillPotentiallyVisible(text.backgroundFill, text.backgroundStroke?.color ?? inheritedColor) ||
-    isStrokePotentiallyVisible(text.backgroundStroke)
+    linework.decorations?.some((decoration) => {
+      if (decoration.sequence !== undefined) return decoration.sequence.some(isGlyphPotentiallyVisible);
+      return decoration.glyph !== undefined && isGlyphPotentiallyVisible(decoration.glyph);
+    }) ?? false
   );
+}
+
+function isArrowDecorationPotentiallyVisible(symbol: Readonly<IconSymbolSpec> | undefined, inheritedColor: Color | undefined): boolean {
+  if (symbol === undefined) return !isKnownTransparentColor(inheritedColor ?? '#000000');
+  if (symbol.opacity === 0) return false;
+  const color = symbol.color ?? inheritedColor;
+  return color === undefined || !isKnownTransparentColor(color);
+}
+
+function isGlyphPotentiallyVisible(glyph: Readonly<PathGlyphSpec>): boolean {
+  return glyph.primitives.some((primitive) => {
+    if (primitive.type === 'group') return isGlyphPotentiallyVisible({ primitives: primitive.primitives });
+    if (primitive.type === 'segment') return isStrokePotentiallyVisible(primitive.stroke);
+    return isFillPotentiallyVisible(primitive.fill) || isStrokePotentiallyVisible(primitive.stroke);
+  });
 }
 
 function isIconPotentiallyVisible(symbol: Extract<NonNullable<StyleSpec['symbol']>, { type: 'icon' }>): boolean {
@@ -493,62 +514,6 @@ function alphaIsZero(value: string): boolean {
   return Number.isFinite(parsed) && parsed <= 0;
 }
 
-function isSimpleIcon(symbol: Extract<NonNullable<StyleSpec['symbol']>, { type: 'icon' }>): symbol is Extract<
-  NonNullable<StyleSpec['symbol']>,
-  { type: 'icon' }
-> & {
-  size: [number, number];
-} {
-  return (
-    symbol.size !== undefined &&
-    symbol.color === undefined &&
-    symbol.offset === undefined &&
-    symbol.displacement === undefined &&
-    symbol.scale === undefined &&
-    symbol.rotation === undefined &&
-    symbol.rotateWithView === undefined &&
-    symbol.anchorOrigin === undefined &&
-    symbol.anchorXUnits === undefined &&
-    symbol.anchorYUnits === undefined &&
-    symbol.origin === undefined &&
-    symbol.opacity === undefined &&
-    (symbol.crossOrigin === undefined || symbol.crossOrigin === null || symbol.crossOrigin === 'anonymous' || symbol.crossOrigin === 'use-credentials')
-  );
-}
-
-function isSimpleFill(fill: Readonly<SolidFillSpec | PatternFillSpec> | undefined): fill is Readonly<SolidFillSpec> | undefined {
-  return fill === undefined || fill.type === 'solid';
-}
-
-function isSimpleStroke(stroke: Readonly<StrokeSpec> | undefined): boolean {
-  return (
-    stroke === undefined ||
-    (stroke.lineDashOffset === undefined &&
-      stroke.lineCap === undefined &&
-      stroke.lineJoin === undefined &&
-      stroke.miterLimit === undefined &&
-      stroke.fitPatternOnce === undefined)
-  );
-}
-
-function legendStroke(stroke: Readonly<StrokeSpec>): PrintLegendStrokeSpec {
-  return {
-    color: colorString(stroke.color ?? '#1677ff'),
-    widthMm: Math.max(0.15, Math.min(3, (stroke.width ?? 2) * 0.264583)),
-    ...(stroke.lineDash === undefined ? {} : { dashMm: Object.freeze(stroke.lineDash.map((value) => Math.max(0, value * 0.264583))) })
-  };
-}
-
-function legendFill(fill: Readonly<SolidFillSpec>): PrintLegendFillSpec {
-  return { color: colorString(fill.color) };
-}
-
-function colorString(color: Color): string {
-  if (typeof color === 'string') return color;
-  const [red, green, blue, alpha] = color;
-  return alpha === undefined ? `rgb(${red} ${green} ${blue})` : `rgba(${red}, ${green}, ${blue}, ${alpha})`;
-}
-
 function isLineShape(type: ElementState['type']): boolean {
   return type === 'polyline' || type === 'lune-polyline' || type === 'curve-polyline';
 }
@@ -569,7 +534,16 @@ function shapeLabel(type: ElementState['type']): string {
     'attack-arrow': '进攻箭头',
     'tailed-attack-arrow': '燕尾进攻箭头',
     'fine-arrow': '直箭头',
-    'double-arrow': '钳击箭头'
+    'tailed-squad-combat-arrow': '燕尾战斗箭头',
+    'assault-direction-arrow': '突击方向箭头',
+    'double-arrow': '钳击箭头',
+    'equilateral-triangle': '正三角形',
+    'assemble-polygon': '集结地',
+    'closed-curve-polygon': '闭合曲面',
+    sector: '扇形',
+    'lune-polygon': '弓形面',
+    'lune-polyline': '弓形线',
+    'curve-polyline': '曲线'
   };
   return labels[type] ?? type;
 }

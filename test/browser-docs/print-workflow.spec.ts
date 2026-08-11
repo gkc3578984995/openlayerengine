@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { PRINT_AUTOMATIC_LEGEND_ITEM_COUNT } from '../../website/src/config/printElementExamples';
 
 const transparentTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 
@@ -19,8 +20,20 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
   await expect(dialog.getByRole('navigation', { name: '打印步骤' }).getByRole('button')).toHaveCount(5);
   await expect(dialog.getByLabel('密级', { exact: true })).toBeVisible();
   for (const label of ['主标题', '副标题', '日期', '签发人']) await expect(textbox(dialog, label)).toBeVisible();
-  for (const label of ['纸张', '方向', '边距模式', '范围来源', '比例尺']) await expect(combobox(dialog, label)).toBeVisible();
-  await expect(spinbutton(dialog, 'DPI')).toBeVisible();
+  for (const label of ['纸张', '方向', '边距模式', 'DPI', '范围来源']) await expect(combobox(dialog, label)).toBeVisible();
+  await expect(combobox(dialog, '比例尺')).toHaveCount(0);
+  await expect(spinbutton(dialog, '比例尺 1∶')).toHaveCount(0);
+  const dpiOptions = await combobox(dialog, 'DPI')
+    .locator('option')
+    .evaluateAll((options) => options.map((option) => ({ value: (option as HTMLOptionElement).value, label: option.textContent })));
+  expect(dpiOptions).toEqual([
+    { value: '96', label: '低（96 DPI）' },
+    { value: '150', label: '中（150 DPI）' },
+    { value: '300', label: '高（300 DPI）' },
+    { value: '600', label: '超高（600 DPI）' }
+  ]);
+  await expect(spinbutton(dialog, '统一边距（mm）')).toBeVisible();
+  for (const label of ['上边距（mm）', '右边距（mm）', '下边距（mm）', '左边距（mm）']) await expect(spinbutton(dialog, label)).toHaveCount(0);
   const rangeOptions = await combobox(dialog, '范围来源')
     .locator('option')
     .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).textContent));
@@ -61,7 +74,7 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
   expect(minimumInput.width).toBeGreaterThanOrEqual(419);
   expect(widePreview.width).toBeGreaterThan(minimumPreview.width);
   expect(widePaper.width).toBeGreaterThan(narrowPaper.width + 40);
-  expect(widePaper.width / widePaper.height).toBeCloseTo(297 / 210, 2);
+  expect(widePaper.width / widePaper.height).toBeCloseTo(297 / 420, 2);
 
   await dialog.evaluate((element) => {
     element.style.height = '380px';
@@ -72,15 +85,15 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
       const bounds = await paper.boundingBox();
       return bounds === null ? 0 : bounds.width / bounds.height;
     })
-    .toBeCloseTo(297 / 210, 2);
-  await combobox(dialog, '方向').selectOption('portrait');
+    .toBeCloseTo(297 / 420, 2);
+  await combobox(dialog, '方向').selectOption('landscape');
   await waitForPreview(dialog, '草稿');
   await expect
     .poll(async () => {
       const bounds = await paper.boundingBox();
       return bounds === null ? 0 : bounds.width / bounds.height;
     })
-    .toBeCloseTo(210 / 297, 2);
+    .toBeCloseTo(420 / 297, 2);
   const [constrainedStage, constrainedPaper] = await Promise.all([dialog.locator('.ol-print-dialog__preview-stage').boundingBox(), paper.boundingBox()]);
   if (constrainedStage === null || constrainedPaper === null) throw new Error('高度受限预览不可见');
   expect(constrainedPaper.width).toBeLessThanOrEqual(constrainedStage.width + 1);
@@ -89,7 +102,7 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
     element.style.removeProperty('height');
     element.style.removeProperty('min-height');
   });
-  await combobox(dialog, '方向').selectOption('landscape');
+  await combobox(dialog, '方向').selectOption('portrait');
   await waitForPreview(dialog, '草稿');
 
   await dragSplitterTo(workspaceBounds.x + workspaceBounds.width * 0.48);
@@ -116,6 +129,7 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
   await fillAndCommit(spinbutton(dialog, '纸宽（mm）'), '420');
   await fillAndCommit(spinbutton(dialog, '纸高（mm）'), '260');
   await combobox(dialog, '边距模式').selectOption('sides');
+  await expect(spinbutton(dialog, '统一边距（mm）')).toHaveCount(0);
   await fillAndCommit(spinbutton(dialog, '上边距（mm）'), '10');
   await fillAndCommit(spinbutton(dialog, '右边距（mm）'), '12');
   await fillAndCommit(spinbutton(dialog, '下边距（mm）'), '14');
@@ -128,6 +142,9 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
   await waitForPreview(dialog, '草稿');
   await expect(preview.getByRole('img', { name: '完整地图打印页面预览' })).toBeVisible();
   await expect(dialog.locator('.ol-print-paper')).toHaveCSS('aspect-ratio', '420 / 260');
+  await combobox(dialog, '纸张').selectOption('A3');
+  await combobox(dialog, '方向').selectOption('portrait');
+  await waitForPreview(dialog, '草稿');
 
   await dialog.getByRole('button', { name: '2 范围选择' }).click();
   await expect(dialog.getByRole('heading', { name: '2. 范围选择' })).toBeVisible();
@@ -137,7 +154,7 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
   await dialog.getByRole('button', { name: '3 自动图例' }).click();
   await dialog.getByRole('button', { name: /生成自动图例|重新扫描/u }).click();
   await expect(dialog.getByText('print-demo-elements', { exact: true })).toBeVisible();
-  await expect(dialog.getByText(/点标绘/u).first()).toBeVisible();
+  await expect(dialog.getByText('点 · 1', { exact: true }).first()).toBeVisible();
 
   await dialog.getByRole('button', { name: '4 手动图例' }).click();
   await expect(dialog.getByText('图例版式', { exact: true })).toBeVisible();
@@ -157,7 +174,7 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
     .click();
   const legendNameFields = dialog.getByLabel('图例名称');
   const automaticItemCount = await legendNameFields.count();
-  expect(automaticItemCount).toBe(4);
+  expect(automaticItemCount).toBe(PRINT_AUTOMATIC_LEGEND_ITEM_COUNT);
   await dialog.getByRole('button', { name: '新增分组' }).click();
   await dialog.getByRole('button', { name: '新增条目' }).click();
   await expect(legendNameFields).toHaveCount(automaticItemCount + 1);
@@ -177,6 +194,7 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
   const finalContent = dialog.locator('.ol-print-dialog__content');
   const fixedActions = finalContent.locator(':scope > .ol-print-actions--footer');
   await expect(fixedActions).toBeVisible();
+  await expect(fixedActions.getByRole('button')).toHaveText(['返回图例', '刷新', '导出PNG', '打印']);
   const [contentBox, actionBox] = await Promise.all([finalContent.boundingBox(), fixedActions.boundingBox()]);
   if (contentBox === null || actionBox === null) throw new Error('最终页固定操作区不可见');
   expect(actionBox.y + actionBox.height).toBeLessThanOrEqual(contentBox.y + contentBox.height + 1);
@@ -187,8 +205,8 @@ test('地图打印示例完整呈现五屏、实时纸张和可编辑图例', as
   const printerWarning = dialog.locator('[data-print-validation-code="printer-scaling-not-guaranteed"]').first();
   await expect(printerWarning).toContainText('打印比例提示');
   await expect(printerWarning).not.toContainText('Physical output scale');
-  const png = dialog.getByRole('button', { name: '导出 PNG' });
-  const browserPrint = dialog.getByRole('button', { name: '浏览器打印' });
+  const png = dialog.getByRole('button', { name: '导出PNG' });
+  const browserPrint = dialog.getByRole('button', { name: '打印', exact: true });
   await expect(png).toBeDisabled();
   await expect(dialog.getByRole('button', { name: '导出 PDF' })).toHaveCount(0);
   await expect(browserPrint).toBeDisabled();
@@ -270,6 +288,18 @@ test('框选步骤保留活动地图语义并在窄屏内自适应', async ({ pa
   expect(layout.exposedMapHeight).toBeGreaterThanOrEqual(240);
 
   await dialog.getByRole('button', { name: '开始框选' }).click();
+  const overlay = page.locator('.ol-print-selection-overlay');
+  const readyMask = page.locator('.ol-print-selection-mask--top');
+  await expect(overlay).toBeAttached();
+  await expect(readyMask).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.42)');
+  const map = page.locator('.print-demo__map .ol-viewport');
+  const mapBounds = await map.boundingBox();
+  if (mapBounds === null) throw new Error('打印示例地图不可见');
+  await page.mouse.move(mapBounds.x + mapBounds.width / 2, mapBounds.y + mapBounds.height / 2);
+  await expect(page.locator('.ol-draw-tooltip')).toContainText('按住鼠标左键拖拽框选打印范围');
+  await expect(page.locator('.ol-draw-tooltip')).toContainText('Esc 退出');
+  await page.locator('.print-demo__map .ol-zoom-out').click();
+  await expect(overlay).toBeAttached();
   const selectionBox = page.locator('.ol-print-selection-box');
   await expect(selectionBox).toHaveCSS('border-top-width', '2px');
   await expect(selectionBox).toHaveCSS('border-top-style', 'solid');
@@ -294,7 +324,7 @@ test('打印工作台覆盖七类批准视觉基线', async ({ page }) => {
   const workspace = dialog.locator('.ol-print-dialog__workspace');
 
   await waitForPreview(dialog, '草稿');
-  await expect(paper).toHaveScreenshot('print-a4-landscape-view-fit.png', screenshotOptions);
+  await expect(paper).toHaveScreenshot('print-a3-portrait-all-elements.png', screenshotOptions);
 
   const zoomOut = page.locator('.print-demo__map .ol-zoom-out');
   await zoomOut.click();
@@ -302,20 +332,20 @@ test('打印工作台覆盖七类批准视觉基线', async ({ page }) => {
   await combobox(dialog, '纸张').selectOption('A3');
   await combobox(dialog, '方向').selectOption('portrait');
   await combobox(dialog, '范围来源').selectOption('box');
-  await combobox(dialog, '比例尺').selectOption('fixed');
-  await fillAndCommit(spinbutton(dialog, '比例尺 1∶'), '200000');
   await dialog.getByRole('button', { name: '2 范围选择' }).click();
   await dialog.getByRole('button', { name: '开始框选' }).click();
-  await dragBoxSelection(page, true);
+  await expect(page.locator('.ol-print-selection-mask--top')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.42)');
+  await zoomOut.click();
+  await expect(page.locator('.ol-print-selection-overlay')).toBeAttached();
+  await dragBoxSelection(page);
   await expect(dialog.getByText('范围已解析', { exact: true })).toBeVisible();
   await waitForPreview(dialog, '草稿');
-  await expect(dialog.getByText('固定 1∶200,000', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('完整范围适配纸张', { exact: true })).toBeVisible();
   await expect(workspace).toHaveScreenshot('print-box-range-workspace.png', screenshotOptions);
-  await expect(paper).toHaveScreenshot('print-a3-portrait-box-fixed.png', screenshotOptions);
+  await expect(paper).toHaveScreenshot('print-a3-portrait-box-fit.png', screenshotOptions);
 
   await dialog.getByRole('button', { name: '1 版式设置' }).click();
   await combobox(dialog, '范围来源').selectOption('view');
-  await combobox(dialog, '比例尺').selectOption('fit');
   await combobox(dialog, '纸张').selectOption('custom');
   await combobox(dialog, '方向').selectOption('landscape');
   await fillAndCommit(spinbutton(dialog, '纸宽（mm）'), '320');
@@ -326,13 +356,17 @@ test('打印工作台覆盖七类批准视觉基线', async ({ page }) => {
   await waitForPreview(dialog, '草稿');
   await expect(workspace).toHaveScreenshot('print-custom-landscape-view-fit.png', screenshotOptions);
 
+  await dialog.getByRole('button', { name: '1 版式设置' }).click();
+  await combobox(dialog, '纸张').selectOption('A3');
+  await combobox(dialog, '方向').selectOption('portrait');
+  await dialog.getByRole('button', { name: '2 范围选择' }).click();
+  await dialog.getByRole('button', { name: '确认范围' }).click();
+  await expect(dialog.getByText('范围已解析', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '3 自动图例' }).click();
   await dialog.getByRole('button', { name: /生成自动图例|重新扫描/u }).click();
-  const dynamicWarning = dialog.locator('[data-print-validation-code="unknown-dynamic-style"]').first();
-  await expect(dynamicWarning).toContainText('动态样式需确认');
-  await expect(dynamicWarning).not.toContainText('unknown-dynamic-style');
+  await expect(dialog.locator('[data-print-validation-code="unknown-dynamic-style"]')).toHaveCount(0);
   await waitForPreview(dialog, '草稿');
-  await expect(workspace).toHaveScreenshot('print-auto-legend-dynamic-warning.png', screenshotOptions);
+  await expect(workspace).toHaveScreenshot('print-auto-legend-all-elements.png', screenshotOptions);
 
   await dialog.getByRole('button', { name: '4 手动图例' }).click();
   await combobox(dialog, '图例位置').selectOption('bottom-right');
@@ -354,7 +388,16 @@ test('打印工作台覆盖七类批准视觉基线', async ({ page }) => {
   await dialog.getByLabel('图例名称').last().fill('应急集结点');
   await dialog.getByLabel('图例名称').last().press('Tab');
   await expect(dialog.getByLabel('图例名称').last()).toHaveValue('应急集结点');
-  await workspace.evaluate((element) => {
+  await newItem.getByLabel('符号类型').selectOption('icon');
+  await newItem.getByLabel('选择 应急集结点 的本地图片文件').setInputFiles({
+    name: 'emergency-marker.png',
+    mimeType: 'image/png',
+    buffer: transparentTile
+  });
+  await expect(newItem.getByAltText('emergency-marker.png 缩略图')).toBeVisible();
+  await expect(newItem.getByRole('button', { name: '选择 应急集结点 的本地图片', exact: true })).toHaveClass(/ol-print-button--secondary/u);
+  await expect(newItem.getByRole('button', { name: '验证并应用图标' })).toHaveClass(/ol-print-button--primary/u);
+  await dialog.locator('.ol-print-dialog__scroll').evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
   const clippedLegendControls = await dialog.locator('.ol-print-dialog__content').evaluate((content) => {
@@ -375,17 +418,34 @@ test('打印工作台覆盖七类批准视觉基线', async ({ page }) => {
   await expect(workspace).toHaveScreenshot('print-final-preview-actual-size.png', screenshotOptions);
 });
 
-async function dragBoxSelection(page: Page, fixedCenter = false): Promise<void> {
+test('nativeStyle 场景保留自动图例显式告警基线', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await openPrintDialog(page, 'native-boundary');
+  await page.addStyleTag({
+    content: '*, *::before, *::after { animation: none !important; caret-color: transparent !important; cursor: none !important; transition: none !important; }'
+  });
+  const dialog = page.getByRole('dialog', { name: '地图打印工作台' });
+  await dialog.getByRole('button', { name: '2 范围选择' }).click();
+  await dialog.getByRole('button', { name: '确认范围' }).click();
+  await dialog.getByRole('button', { name: '3 自动图例' }).click();
+  await dialog.getByRole('button', { name: /生成自动图例|重新扫描/u }).click();
+  const dynamicWarning = dialog.locator('[data-print-validation-code="unknown-dynamic-style"]').first();
+  await expect(dynamicWarning).toContainText('动态样式需确认');
+  await expect(dynamicWarning).not.toContainText('unknown-dynamic-style');
+  await waitForPreview(dialog, '草稿');
+  await expect(dialog.locator('.ol-print-dialog__workspace')).toHaveScreenshot('print-auto-legend-dynamic-warning.png', screenshotOptions);
+});
+
+async function dragBoxSelection(page: Page): Promise<void> {
   const overlay = page.locator('.ol-print-selection-overlay');
   await expect(overlay).toBeAttached();
   const map = page.locator('.print-demo__map .ol-viewport');
   await map.scrollIntoViewIfNeeded();
   const bounds = await map.boundingBox();
   if (bounds === null) throw new Error('打印示例地图不可见');
-  const start = fixedCenter
-    ? { x: bounds.x + bounds.width * 0.5, y: bounds.y + bounds.height * 0.5 }
-    : { x: bounds.x + bounds.width * 0.25, y: bounds.y + bounds.height * 0.3 };
-  const end = fixedCenter ? { x: start.x + 1, y: start.y + 1 } : { x: bounds.x + bounds.width * 0.75, y: bounds.y + bounds.height * 0.7 };
+  const start = { x: bounds.x + bounds.width * 0.25, y: bounds.y + bounds.height * 0.3 };
+  const end = { x: bounds.x + bounds.width * 0.75, y: bounds.y + bounds.height * 0.7 };
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(end.x, end.y, { steps: 8 });
@@ -438,11 +498,15 @@ async function fillAndCommit(input: Locator, value: string): Promise<void> {
   await input.press('Tab');
 }
 
-async function openPrintDialog(page: Page): Promise<void> {
+async function openPrintDialog(page: Page, contentScenario: 'structured-catalog' | 'native-boundary' = 'structured-catalog'): Promise<void> {
   await page.goto('/components/services/print', { waitUntil: 'domcontentloaded' });
   const example = page.locator('#example-print-workflows');
   await example.scrollIntoViewIfNeeded();
   await expect(example.locator('.print-demo__map canvas')).toBeVisible();
+  if (contentScenario !== 'structured-catalog') {
+    await example.getByRole('combobox', { name: '打印内容场景', exact: true }).press('Enter');
+    await page.getByRole('option', { name: 'nativeStyle 告警边界' }).click();
+  }
   await example.getByRole('button', { name: 'earth.print.open()', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '地图打印工作台' })).toBeVisible();
 }

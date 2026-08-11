@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PrintPageRenderer } from '../src/adapters/dom/PrintPageRenderer.js';
 import type { PrintBoxSelectionAdapter } from '../src/adapters/openlayers/PrintBoxSelectionAdapter.js';
 import type { PrintMapRenderer } from '../src/adapters/openlayers/PrintMapRenderer.js';
+import type { PrintLegendGraphicRenderer } from '../src/adapters/openlayers/PrintLegendGraphicRenderer.js';
 import type { PrintViewAdapter } from '../src/adapters/openlayers/PrintViewAdapter.js';
 import { CapabilityError, InteractionConflictError, ObjectDisposedError, PrintError } from '../src/core/errors.js';
 import type { PrintFontSample, PrintLegendResult, PrintSpec } from '../src/core/print/types.js';
@@ -71,6 +72,57 @@ describe('PrintFacade', () => {
 
     session.destroy();
     facade.destroy();
+  });
+
+  it('prepares isolated structured legend graphics and releases them after page composition', async () => {
+    const symbol = Object.freeze({
+      kind: 'structured' as const,
+      shapeType: 'polygon' as const,
+      style: Object.freeze({ fill: Object.freeze({ type: 'solid' as const, color: '#1677ff' }) })
+    });
+    const legend: PrintLegendResult = Object.freeze({
+      groups: Object.freeze([{ id: 'layer:default', title: 'default' }]),
+      items: Object.freeze([{ id: 'structured', groupId: 'layer:default', label: '面', symbol }]),
+      sourceRevision: 1,
+      warnings: Object.freeze([])
+    });
+    const graphic = { kind: 'isolated-graphic' } as unknown as CanvasImageSource;
+    const destroyGraphics = vi.fn();
+    const prepare = vi.fn(async () => ({
+      resolve: (candidate: (typeof legend.items)[number]['symbol']) => (candidate.kind === 'structured' ? graphic : undefined),
+      resourceDescriptors: [],
+      destroy: destroyGraphics
+    }));
+    const destroyGraphicRenderer = vi.fn();
+    const renderPage = vi.fn(() => ({
+      width: 1123,
+      height: 794,
+      toBlob(callback: BlobCallback): void {
+        callback(new Blob(['png'], { type: 'image/png' }));
+      }
+    }));
+    const facade = new PrintFacadeImpl({
+      target: {} as HTMLElement,
+      view: fakeView() as PrintViewAdapter,
+      boxSelection: fakeBox() as PrintBoxSelectionAdapter,
+      mapRenderer: {
+        render: vi.fn(async () => ({ canvas: {} as HTMLCanvasElement, widthPx: 100, heightPx: 100, destroy: vi.fn() })),
+        destroy: vi.fn()
+      } as unknown as PrintMapRenderer,
+      pageRenderer: { render: renderPage } as unknown as PrintPageRenderer,
+      browserPrint: { available: false, print: vi.fn(), destroy: vi.fn() } as never,
+      legendBuilder: { generate: vi.fn(() => legend) } as unknown as PrintLegendBuilder,
+      legendGraphicRenderer: { prepare, destroy: destroyGraphicRenderer } as unknown as PrintLegendGraphicRenderer
+    });
+
+    await facade.create({ initialSpec: spec }).preview({ quality: 'final' });
+
+    expect(prepare).toHaveBeenCalledWith(legend, expect.objectContaining({ pixelRatio: 1, timeoutMs: expect.any(Number) }));
+    const pageInput = renderPage.mock.calls[0]?.[0];
+    expect(pageInput?.resolveLegendImage?.(symbol)).toBe(graphic);
+    expect(destroyGraphics).toHaveBeenCalledOnce();
+    facade.destroy();
+    expect(destroyGraphicRenderer).toHaveBeenCalledOnce();
   });
 
   it('replaces an existing session and keeps a valid spec after an atomic update failure', () => {
@@ -357,6 +409,120 @@ describe('PrintFacade', () => {
     await expect(selection).rejects.toMatchObject({ code: 'cancelled' });
     await Promise.resolve();
     expect(session.status).toBe('cancelled');
+    facade.destroy();
+  });
+
+  it('keeps an active fit box selection alive when the map zoom changes in the same projection', async () => {
+    let notifyView = (): void => undefined;
+    let resolveSelection: (result: {
+      readonly sourceExtent: readonly [number, number, number, number];
+      readonly footprint: readonly [readonly [number, number], readonly [number, number], readonly [number, number], readonly [number, number]];
+      readonly center: readonly [number, number];
+      readonly rotation: number;
+    }) => void = () => undefined;
+    const snapshot = { ...fakeView().snapshot(), resolution: 1 };
+    const view = {
+      ...fakeView(),
+      snapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        notifyView = listener;
+        return () => undefined;
+      }
+    };
+    const box = {
+      select: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveSelection = resolve;
+          })
+      ),
+      cancel: vi.fn(),
+      destroy: vi.fn()
+    };
+    const facade = minimalFacade(view, box);
+    const session = facade.create({ initialSpec: { ...spec, range: { source: { mode: 'box' }, scale: { mode: 'fit' } } } });
+    const selection = session.selectArea();
+    const cancelCallsBeforeZoom = box.cancel.mock.calls.length;
+
+    snapshot.resolution = 2;
+    notifyView();
+    await Promise.resolve();
+
+    expect(session.status).toBe('selecting');
+    expect(box.cancel).toHaveBeenCalledTimes(cancelCallsBeforeZoom);
+    resolveSelection({
+      sourceExtent: [100, 100, 300, 200],
+      footprint: [
+        [100, 200],
+        [300, 200],
+        [300, 100],
+        [100, 100]
+      ],
+      center: [200, 150],
+      rotation: 0
+    });
+
+    await expect(selection).resolves.toMatchObject({ sourceExtent: [100, 100, 300, 200] });
+    expect(session.status).toBe('ready');
+    facade.destroy();
+  });
+
+  it('keeps an active fit box selection alive when zoom-dependent rendering emits content changes', async () => {
+    let notifyView = (): void => undefined;
+    let notifyContent = (): void => undefined;
+    let rejectSelection: (error: unknown) => void = () => undefined;
+    const viewSnapshot = { ...fakeView().snapshot(), resolution: 1 };
+    const view = {
+      ...fakeView(),
+      snapshot: () => viewSnapshot,
+      subscribe: (listener: () => void) => {
+        notifyView = listener;
+        return () => undefined;
+      }
+    };
+    const box = {
+      select: vi.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectSelection = reject;
+          })
+      ),
+      cancel: vi.fn(() => rejectSelection(new PrintError('cancelled', 'cancelled'))),
+      destroy: vi.fn()
+    };
+    const snapshot = {
+      presentationRevision: 1,
+      subscribe: (listener: () => void) => {
+        notifyContent = listener;
+        return () => undefined;
+      },
+      validationIssues: () => [],
+      destroy: vi.fn()
+    } as unknown as PrintSnapshotService;
+    const facade = new PrintFacadeImpl({
+      target: {} as HTMLElement,
+      view: view as unknown as PrintViewAdapter,
+      boxSelection: box as unknown as PrintBoxSelectionAdapter,
+      mapRenderer: { render: vi.fn(), destroy: vi.fn() } as unknown as PrintMapRenderer,
+      pageRenderer: { render: vi.fn() } as unknown as PrintPageRenderer,
+      browserPrint: { available: false, print: vi.fn(), destroy: vi.fn() } as never,
+      legendBuilder: { generate: vi.fn() } as unknown as PrintLegendBuilder,
+      snapshot
+    });
+    const session = facade.create({ initialSpec: { ...spec, range: { source: { mode: 'box' }, scale: { mode: 'fit' } } } });
+    const selection = session.selectArea();
+    const cancelCallsBeforeChange = box.cancel.mock.calls.length;
+
+    viewSnapshot.resolution = 2;
+    notifyView();
+    notifyContent();
+    await Promise.resolve();
+
+    expect(session.status).toBe('selecting');
+    expect(box.cancel).toHaveBeenCalledTimes(cancelCallsBeforeChange);
+
+    session.cancel();
+    await expect(selection).rejects.toMatchObject({ code: 'cancelled' });
     facade.destroy();
   });
 
@@ -712,7 +878,7 @@ describe('PrintFacade', () => {
     facade.destroy();
   });
 
-  it('cancels a stale pointer draft and publishes a fresh draft for the committed box result', async () => {
+  it('skips full previews while dragging and publishes one draft for the committed box result', async () => {
     const selected = {
       sourceExtent: [100, 100, 300, 200] as const,
       footprint: [
@@ -724,21 +890,15 @@ describe('PrintFacade', () => {
       center: [200, 150] as const,
       rotation: 0
     };
-    let firstSignal: AbortSignal | undefined;
-    const render = vi
-      .fn()
-      .mockImplementationOnce(
-        (_plan: object, options: { readonly signal: AbortSignal }) =>
-          new Promise((_resolve, reject) => {
-            firstSignal = options.signal;
-            options.signal.addEventListener('abort', () => reject(new PrintError('cancelled', '旧草稿已取消。')), { once: true });
-          })
-      )
-      .mockResolvedValue({ canvas: {} as HTMLCanvasElement, widthPx: 100, heightPx: 100, destroy: vi.fn() });
+    let selectionRequest: { readonly onChange?: (result: typeof selected) => void } | undefined;
+    let resolveSelection: (result: typeof selected) => void = () => undefined;
+    const render = vi.fn().mockResolvedValue({ canvas: {} as HTMLCanvasElement, widthPx: 100, heightPx: 100, destroy: vi.fn() });
     const box = {
-      select: vi.fn(async (request: { readonly onChange?: (result: typeof selected) => void }) => {
-        request.onChange?.(selected);
-        return selected;
+      select: vi.fn((request: { readonly onChange?: (result: typeof selected) => void }) => {
+        selectionRequest = request;
+        return new Promise<typeof selected>((resolve) => {
+          resolveSelection = resolve;
+        });
       }),
       cancel: vi.fn(),
       destroy: vi.fn()
@@ -762,11 +922,16 @@ describe('PrintFacade', () => {
     const previewRevisions: number[] = [];
     session.on('previewchange', ({ result }) => previewRevisions.push(result.revision));
 
-    await session.selectArea();
-    await vi.waitFor(() => expect(session.previewResult?.revision).toBe(session.plan?.revision));
+    const selecting = session.selectArea();
+    await Promise.resolve();
+    expect(selectionRequest?.onChange).toBeUndefined();
+    expect(render).not.toHaveBeenCalled();
+    resolveSelection(selected);
+    await selecting;
+    expect(render).not.toHaveBeenCalled();
 
-    expect(firstSignal?.aborted).toBe(true);
-    expect(render).toHaveBeenCalledTimes(2);
+    await session.preview({ quality: 'draft' });
+    expect(render).toHaveBeenCalledOnce();
     expect(previewRevisions).toEqual([session.plan?.revision]);
     expect(session.previewQuality).toBe('draft');
     facade.destroy();

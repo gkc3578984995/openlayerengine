@@ -261,7 +261,7 @@ export class ShapePresentationAdapter implements ShapePresentationPort {
 }
 
 /** 打印等隔离渲染使用冻结 View 帧，避免借用活动 Map 的像素变换。 */
-function createFramePresentationContext(frame: Readonly<ShapePresentationFrame>): Readonly<ShapePresentationContext> {
+export function createFramePresentationContext(frame: Readonly<ShapePresentationFrame>): Readonly<ShapePresentationContext> {
   const center = frame.center;
   const centerX = center[0];
   const centerY = center[1];

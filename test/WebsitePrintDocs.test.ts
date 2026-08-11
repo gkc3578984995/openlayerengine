@@ -1,5 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
+import { shapeTypes } from '../src/core/shape/types.js';
+import {
+  createPrintElementExamples,
+  PRINT_AUTOMATIC_LEGEND_ITEM_COUNT,
+  PRINT_IMAGE_ELEMENT_COUNT,
+  PRINT_SPRITE_ICON_SOURCE,
+  PRINT_STRUCTURED_ELEMENT_COUNT
+} from '../website/src/config/printElementExamples';
 
 const read = async (path: string): Promise<string> => (await readFile(path, 'utf8')).replace(/\r\n?/gu, '\n');
 
@@ -38,6 +46,15 @@ describe('website Print documentation', () => {
       expect(view).toContain(screen);
     }
     expect(view).toContain('再填写日期、签发人');
+    expect(view).toContain('内置界面统一采用 fit');
+    expect(view).toMatch(/低 96、中 150、高\s+300、超高 600 四档，最终值都写入 PrintSpec/u);
+    expect(view).toContain('统一边距模式只显示一个输入');
+    expect(view).toContain('四边独立模式只显示上、右、下、左');
+    expect(view).toContain('底部固定提供返回图例、刷新、导出PNG和打印');
+    expect(view).toContain('不重复提供“从输出隐藏”按钮');
+    expect(view).toContain('切回跟随 Element');
+    expect(view).toContain('拖拽期间只更新选框、遮罩和 Tooltip');
+    expect(view).toContain('松开指针后才按最终范围生成一次草稿预览');
   });
 
   it('runs the public open and headless APIs only after an explicit user action', async () => {
@@ -69,21 +86,71 @@ describe('website Print documentation', () => {
     expect(mountedBody).not.toContain('.export(');
   });
 
+  it('keeps the default print catalog exhaustive, structured, and self-contained', () => {
+    const examples = createPrintElementExamples([0, 0]);
+    const shapes = examples.filter((example) => example.role === 'shape');
+    const images = examples.filter((example) => example.role === 'image');
+    const automaticLegendExamples = examples.filter((example) => example.shapeType !== 'callout');
+
+    expect(examples).toHaveLength(PRINT_STRUCTURED_ELEMENT_COUNT);
+    expect(shapes.map((example) => example.shapeType)).toEqual(shapeTypes);
+    expect(images).toHaveLength(PRINT_IMAGE_ELEMENT_COUNT);
+    expect(automaticLegendExamples).toHaveLength(PRINT_AUTOMATIC_LEGEND_ITEM_COUNT);
+    expect(PRINT_AUTOMATIC_LEGEND_ITEM_COUNT).toBe(shapeTypes.filter((shapeType) => shapeType !== 'callout').length + PRINT_IMAGE_ELEMENT_COUNT);
+    expect(examples.filter((example) => example.shapeType === 'callout')).toHaveLength(1);
+    expect(PRINT_SPRITE_ICON_SOURCE).toMatch(/^data:image\/svg\+xml,/u);
+    for (const image of images) {
+      expect(image.style.symbol?.type).toBe('icon');
+      if (image.style.symbol?.type === 'icon') expect(image.style.symbol.src).toMatch(/^data:image\/svg\+xml,/u);
+    }
+
+    const styles = examples.map((example) => example.style);
+    expect(styles.some((style) => style.symbol?.type === 'circle')).toBe(true);
+    expect(styles.some((style) => style.symbol?.type === 'icon')).toBe(true);
+    expect(styles.some((style) => style.fill?.type === 'pattern')).toBe(true);
+    expect(styles.some((style) => (style.strokes?.length ?? 0) > 1)).toBe(true);
+    expect(styles.some((style) => (style.decorations?.length ?? 0) > 0)).toBe(true);
+    expect(styles.some((style) => style.linework?.inlineText !== undefined)).toBe(true);
+    expect(styles.some((style) => style.linework?.caps?.start !== undefined && style.linework.caps.end !== undefined)).toBe(true);
+    expect(
+      styles.some((style) => (style.linework?.tracks.length ?? 0) > 1 && style.linework?.casing !== undefined && (style.linework.decorations?.length ?? 0) > 0)
+    ).toBe(true);
+    expect(styles.some((style) => style.text !== undefined)).toBe(true);
+    expect(styles.some((style) => style.callout !== undefined)).toBe(true);
+    expect(styles.some((style) => style.zIndex !== undefined)).toBe(true);
+
+    const patterns = new Set(
+      styles
+        .flatMap((style) => [style.fill, style.symbol?.type === 'circle' ? style.symbol.fill : undefined, style.text?.backgroundFill])
+        .filter((fill) => fill?.type === 'pattern')
+        .map((fill) => fill.pattern)
+    );
+    expect([...patterns].sort()).toEqual(['cross', 'diagonal', 'dot', 'horizontal', 'vertical']);
+    const arrowPlacements = new Set(styles.flatMap((style) => style.decorations?.map((decoration) => decoration.placement) ?? []));
+    expect([...arrowPlacements].sort()).toEqual(['each-segment', 'end', 'repeat', 'start']);
+    expect(images.at(-1)?.style.symbol).toMatchObject({ type: 'icon', offset: [48, 0], scale: [0.92, 0.86], rotation: 7, opacity: 0.94 });
+  });
+
   it('keeps the runnable UI focused on view and box while documenting headless extent and optional PDF boundaries', async () => {
-    const [view, demo] = await Promise.all([read('website/src/views/services/PrintView.vue'), read('website/src/examples/services/PrintDemo.vue')]);
+    const [view, demo, catalog] = await Promise.all([
+      read('website/src/views/services/PrintView.vue'),
+      read('website/src/examples/services/PrintDemo.vue'),
+      read('website/src/config/printElementExamples.ts')
+    ]);
 
     expect(demo).toContain("source: { mode: 'view' }, scale: { mode: 'fit' }");
     expect(demo).toContain("source: { mode: 'box' }, scale: { mode: 'fixed', denominator: denominator.value }");
     expect(demo).not.toContain("value: 'extent-fit'");
     expect(demo).not.toContain('导出 PDF</el-button>');
     expect(demo).not.toContain("session.export({ format: 'pdf' })");
-    expect(demo).toContain("paper: { size: 'A4', orientation: 'landscape'");
+    expect(demo).toContain("paper: { size: 'A3', orientation: 'portrait'");
     expect(demo).toContain("paper: { size: 'A3', orientation: 'portrait'");
     expect(demo).toContain("legend: { mode: 'auto', showCounts: true }");
     expect(view).toContain('纸张预览和最终成品不重复显示单目标的“（1）”');
     expect(demo).toContain("mode: 'manual'");
     expect(demo).toContain('（人工确认）');
-    expect(demo).toContain("fill: { type: 'pattern', pattern: 'diagonal'");
+    expect(catalog).toContain("polygon: 'diagonal'");
+    expect(catalog).toContain('PRINT_SPRITE_ICON_SOURCE');
     expect(view).toContain('unknown-dynamic-style');
     expect(view).toContain('外部/native VectorSource');
     expect(view).toContain('layer-not-printable');
@@ -91,6 +158,7 @@ describe('website Print documentation', () => {
     expect(view).toContain('显式 extent 绑定 projection code');
     expect(view).toContain('同一组数值静默重解释到新投影');
     expect(view).toContain('内置五屏不提供该选项');
+    expect(view).toContain('内置五屏只提供 fit');
     expect(view).toContain("source: { mode: 'extent', extent:");
     expect(view).toContain('headless extent 与自定义纸张');
     expect(view).toContain('size: { widthMm: 320, heightMm: 180 }');
@@ -153,16 +221,17 @@ describe('website Print documentation', () => {
 
     for (const label of [
       '内部资料',
-      '2026-07-23',
+      '2026-07-27',
       '城市运行中心',
-      '城市公共设施分布图',
-      '打印能力集成样例',
+      '内置图形与样式总览',
+      '21 种 ShapeType 与图片符号',
       '图例',
-      '医院',
-      '学校',
-      '交通站点',
-      '重点区域（动态样式告警）',
-      '1∶100,000',
+      '21 种 ShapeType 全部可见',
+      '两个自包含图片 Point',
+      '纯色与五种 PatternFill',
+      '多描边、Decoration 与 Linework',
+      '自动图例 {{ PRINT_AUTOMATIC_LEGEND_ITEM_COUNT }} 项（Callout 不入图例）',
+      '1∶500,000',
       'N ↑'
     ]) {
       expect(demo).toContain(label);
@@ -188,6 +257,8 @@ describe('website Print documentation', () => {
     expect(view).toContain('恢复桌面宽度后沿用此前比例');
     expect(view).toContain('适合窗口模式的纸张会随预览区宽高等比缩放');
     expect(view).toContain('框选步骤采用全宽平面控制区与底部操作区');
+    expect(view).toContain('黑色半透明遮罩和跟随鼠标的 Draw');
+    expect(view).toContain('同投影缩放不会取消框选');
     expect(view).toContain('窄屏会隐藏纸张预览且不提供展开开关');
 
     for (const variable of ['--print-proof-desk', '--print-proof-page', '--print-proof-ink', '--print-proof-map', '--print-proof-legend']) {

@@ -346,6 +346,7 @@ const relatedTypes = [
   'PrintLineLegendSymbol',
   'PrintPolygonLegendSymbol',
   'PrintIconLegendSymbol',
+  'PrintStructuredLegendSymbol',
   'PrintLegendLayoutSpec',
   'PrintValidationReport',
   'PrintValidationIssue',
@@ -379,17 +380,25 @@ const relatedTypes = [
       </section>
 
       <section id="example-print-workflows" class="doc-prose">
-        <ExampleBlock title="五屏 UI、框选固定比例尺与 headless 输出" :source="printSource" :snippet="printSnippet" source-lang="vue" snippet-lang="typescript">
+        <ExampleBlock title="五屏 UI、框选与 headless 固定比例尺输出" :source="printSource" :snippet="printSnippet" source-lang="vue" snippet-lang="typescript">
           <template #description>
             <p>
               示例不会在挂载时自动打开对话框或导出文件。点击后会真实调用 earth.print.open/create、Session 的范围、图例、预览和 export
               API。内置五屏与示例操作台只提供 PNG 和浏览器打印；PDF 仅保留为调用方可注入的 headless API 能力。浏览器打印 port
               不可用时会明确说明原因，不模拟成功结果。
             </p>
+            <p>内置五屏只提供 fit；示例上方的 fixed 场景明确属于无界面调用，用于验证公共 headless 契约。</p>
             <p>
               示例地图使用 Earth 管理的 VectorLayer，因此不需要额外工厂；外部系统接入无法自动投影的 native Layer 时，应按下文配置
               <code>printableLayerFactory</code>，不能只复制当前视图缓存。
             </p>
+            <p>
+              默认场景使用 A3 纵向纸张，完整放入全部 21 种 <code>ShapeType</code>、圆形符号、两个自包含 SVG 图片 Point、纯色与五种纹理、多描边、
+              Decoration、Linework、Text 和 Callout。图片直接来自 Element 的结构化
+              <code>IconSymbolSpec</code>，自动图例会复用同一图片与裁剪、染色、缩放、旋转、锚点和透明度参数，不要求再次上传或填写地址。场景共 23 个
+              Element；Callout 按文字标注目标排除，因此自动图例为 22 项。
+            </p>
+            <p>切换到“nativeStyle 告警边界”可单独验证无法反向解析的运行时样式。</p>
           </template>
           <template #preview><PrintDemo /></template>
         </ExampleBlock>
@@ -400,35 +409,40 @@ const relatedTypes = [
         <el-steps direction="vertical" :active="5" finish-status="success">
           <el-step
             title="1. 版式设置"
-            description="从常用建议选择或自由手填密级，再填写日期、签发人、主副标题，选择纸张、方向、边距、DPI、当前视图/地图框选和 fit/fixed。"
+            description="从常用建议选择或自由手填密级，再填写日期、签发人、主副标题，选择纸张、方向、统一/四边独立边距、低中高及超高 DPI，以及当前视图或地图框选；内置界面统一采用 fit。"
           />
           <el-step
             title="2. 范围选择"
-            description="fit 使用跟随指针的自由主框并显示纸面比例扩展结果；fixed 使用随指针移动的定尺寸框。完成后立即刷新右侧完整纸张预览。"
+            description="框选使用跟随指针的自由主框并显示纸面比例扩展结果；进入模式即显示黑色遮罩与绘制提示，同投影缩放后仍可继续框选。拖拽时不重复渲染整页，完成后只刷新一次右侧完整纸张预览。"
           />
-          <el-step title="3. 自动图例" description="按最终 PrintPlan 汇总可见 Element，展示分组、计数及动态样式无法自动解析的 warning。" />
+          <el-step
+            title="3. 自动图例"
+            description="按最终 PrintPlan 汇总可见 Element；库内结构化 StyleSpec 直接生成对应符号，nativeStyle 等运行时边界才产生无法自动解析的 warning。"
+          />
           <el-step
             title="4. 手动图例"
-            description="按组折叠编辑，支持改名、排序、显隐、颜色选择器和四角位置；来源变化以 added/missing/changed warning 明示。"
+            description="按组折叠编辑，支持改名、排序、显隐、颜色选择器和四角位置；自动来源只保留一个显隐入口，结构化符号可在自定义后切回跟随 Element 样式。"
           />
           <el-step
             title="5. 最终预览与导出"
-            description="集中展示阻断项与 warning，在适应窗口和 100% 查看之间切换，并提供 PNG 与浏览器打印。PDF 不进入内置界面。"
+            description="集中展示阻断项与 warning，在适应窗口和 100% 查看之间切换；底部固定提供返回图例、刷新、导出PNG和打印。PDF 不进入内置界面。"
           />
         </el-steps>
         <p>
           五个页面的操作区都固定在左侧面板底部，表单内容单独滚动；手动图例修改任意值时会保持当前滚动位置。左侧输入区与右侧预览区默认按 40% / 60%
           分配，可用鼠标拖动或键盘调节分隔条，并分别在 420px 与 360px
           的最小宽度处停止；窄屏自动改为上下布局，恢复桌面宽度后沿用此前比例。适合窗口模式的纸张会随预览区宽高等比缩放，100%
-          模式则保持真实输出像素。框选步骤采用全宽平面控制区与底部操作区，中间区域透传地图指针；窄屏会隐藏纸张预览且不提供展开开关，把可用空间留给活动地图。
+          模式则保持真实输出像素。框选步骤采用全宽平面控制区与底部操作区，中间区域透传地图指针；黑色半透明遮罩和跟随鼠标的 Draw Tooltip
+          会明确当前模式，地图缩放控件与滚轮保持可用，同投影缩放不会取消框选。拖拽期间只更新选框、遮罩和 Tooltip，不捕获隐藏地图或合成整页
+          Canvas；松开指针后才按最终范围生成一次草稿预览。窄屏会隐藏纸张预览且不提供展开开关，把可用空间留给活动地图。
         </p>
       </section>
 
       <section id="range-and-scale" class="doc-prose">
         <h2 class="doc-h2">范围与比例尺</h2>
         <ApiTable :columns="rangeColumns" :rows="rangeRows" />
-        <el-alert class="doc-prose__alert" type="warning" :closable="false" show-icon title="固定比例尺是中心局部比例">
-          headless extent 和框选坐标使用当前 View 投影。固定比例尺只保证输出中心附近的局部比例；DPI
+        <el-alert class="doc-prose__alert" type="warning" :closable="false" show-icon title="固定比例尺仅属于 headless，且是中心局部比例">
+          内置五屏只提供 fit。headless extent 和框选坐标使用当前 View 投影；固定比例尺只保证输出中心附近的局部比例。DPI
           只改变位图采样密度，不改变地理范围。无法获得有效局部比例或真北方向时会阻断，而不是假定“一投影单位等于一米”。
         </el-alert>
         <el-alert class="doc-prose__alert" type="info" :closable="false" show-icon title="显式 extent 绑定 projection code">
@@ -445,7 +459,10 @@ const relatedTypes = [
       <section id="page-layout" class="doc-prose">
         <h2 class="doc-h2">纸张、固定版式与图例</h2>
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="纸张">内置 A4、A3，也接受 widthMm × heightMm 自定义纸张；方向、四边边距和 DPI 都写入 PrintSpec。</el-descriptions-item>
+          <el-descriptions-item label="纸张"
+            >内置 A4、A3，也接受 widthMm × heightMm 自定义纸张。统一边距模式只显示一个输入，四边独立模式只显示上、右、下、左；DPI 提供低 96、中 150、高
+            300、超高 600 四档，最终值都写入 PrintSpec。</el-descriptions-item
+          >
           <el-descriptions-item label="页眉"
             >左侧 classification
             支持常用密级建议与自由手填；右侧固定“日期：”与“签发人：”两个紧凑槽位并整体右对齐，任一空值都不改变另一项位置。</el-descriptions-item
@@ -458,10 +475,14 @@ const relatedTypes = [
             边界，外粗线位于其外，因此两条线都不覆盖地图内容；临时交互、控件、Tooltip、ContextMenu 和 DOM Overlay 默认排除。</el-descriptions-item
           >
           <el-descriptions-item label="图例"
-            >图例始终位于地图内部，可在左上、右上、左下、右下四个位置中选择，默认左下。自动图例只转换最终范围内可无损表达的结构化
-            StyleSpec；纹理、雪碧裁剪、染色或纯文字等无法归一化的样式按 Layer 聚合为占位项并要求确认，不会伪造近似符号。内置第 3
+            >图例始终位于地图内部，可在左上、右上、左下、右下四个位置中选择，默认左下。最终范围内的库内结构化 StyleSpec
+            会按点、线、面、图片和组合符号的规范样例重新绘制：PatternFill、多描边、Decoration、Linework，以及图片的雪碧裁剪、染色、缩放、旋转、锚点和透明度都不需要用户重复配置。
+            顶层 Text 和 <code>linework.inlineText</code> 仍完整出现在地图与打印成品中，但会从图例样式快照中移除；只要所属 Element
+            还有可见的基础符号、描边、填充或非文字 Linework，其基础几何符号仍照常进入图例。Callout 同样保留在地图与打印成品中，但整个 Callout Element
+            不参与自动图例。只有 nativeStyle、任意 StyleFunction 或依赖外部运行时闭包的样式无法可靠反向恢复，才按 Layer 聚合为占位项并要求确认。内置第 3
             屏默认保留完整命中计数；headless 显式设置 <code>showCounts: false</code> 时不生成
-            count。纸张预览和最终成品不重复显示单目标的“（1）”，合并条目仍显示数量。手动列表支持按组折叠，颜色字段同时提供颜色选择器和文本输入，以保留透明色等完整表达。</el-descriptions-item
+            count。纸张预览和最终成品不重复显示单目标的“（1）”，合并条目仍显示数量。手动列表支持按组折叠，自动来源以复选框控制显隐，不重复提供“从输出隐藏”按钮；结构化符号改为自定义后仍可切回跟随
+            Element 样式。颜色字段同时提供颜色选择器和文本输入，以保留透明色等完整表达。</el-descriptions-item
           >
           <el-descriptions-item label="页脚"
             >左侧图形比例尺与 1∶N，右侧指北针；两者使用同一冻结 plan，并通过地图与页脚间距与双线框分开，不紧贴或侵入地图框。</el-descriptions-item

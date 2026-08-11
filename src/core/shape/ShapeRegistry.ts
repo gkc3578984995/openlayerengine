@@ -9,6 +9,7 @@ import {
   type ShapeDefinition,
   type ShapeEditTopology,
   type ShapeFreehandPolicy,
+  type ShapeLegendProfile,
   type ShapePathContourKind,
   type ShapePresentationProfile,
   type ShapeState,
@@ -151,6 +152,17 @@ function parseAnimationProfile<S extends ShapeState>(input: unknown): ShapeAnima
   }) as unknown as ShapeAnimationProfile<S>;
 }
 
+function parseLegendProfile<S extends ShapeState>(input: unknown): ShapeLegendProfile<S> {
+  const record = ownDataSnapshot(input, 'Shape legend profile');
+  if (typeof record.label !== 'string' || record.label.trim().length === 0) {
+    throw new InvalidArgumentError('Shape legend profile label must be a non-empty string');
+  }
+  return Object.freeze({
+    label: record.label,
+    createSampleState: requiredFunction(record, 'createSampleState', 'Shape legend profile')
+  }) as unknown as ShapeLegendProfile<S>;
+}
+
 function assertCapabilityContracts<S extends ShapeState>(
   capabilities: ReadonlySet<ShapeCapability>,
   editTopology?: ShapeEditTopology<S>,
@@ -201,6 +213,7 @@ function snapshotDefinition<S extends ShapeState>(definition: ShapeDefinition<S>
     Object.prototype.hasOwnProperty.call(record, 'freehand') && record.freehand !== undefined ? parseFreehandPolicy<S>(record.freehand) : undefined;
   const animation =
     Object.prototype.hasOwnProperty.call(record, 'animation') && record.animation !== undefined ? parseAnimationProfile<S>(record.animation) : undefined;
+  const legend = Object.prototype.hasOwnProperty.call(record, 'legend') && record.legend !== undefined ? parseLegendProfile<S>(record.legend) : undefined;
   const pathContour =
     Object.prototype.hasOwnProperty.call(record, 'pathContour') && record.pathContour !== undefined ? parsePathContour(record.pathContour) : undefined;
   assertCapabilityContracts(capabilities, editTopology, presentation, translate, freehand);
@@ -212,6 +225,7 @@ function snapshotDefinition<S extends ShapeState>(definition: ShapeDefinition<S>
     ...(presentation === undefined ? {} : { presentation }),
     ...(freehand === undefined ? {} : { freehand }),
     ...(animation === undefined ? {} : { animation }),
+    ...(legend === undefined ? {} : { legend }),
     ...(pathContour === undefined ? {} : { pathContour }),
     createDraft: requiredFunction(record, 'createDraft'),
     normalize: requiredFunction(record, 'normalize'),

@@ -2,6 +2,7 @@ import type Map from 'ol/Map.js';
 import type { Coordinate } from '../../core/common/types.js';
 import { CapabilityError, InvalidArgumentError, ObjectDisposedError, PrintError } from '../../core/errors.js';
 import type { CursorPort, CursorViewHandle } from '../../core/ports/CursorPort.js';
+import type { TooltipLine, TooltipPort, TooltipViewHandle } from '../../core/ports/TooltipPort.js';
 import type { InteractionCoordinator } from '../../services/events/InteractionCoordinator.js';
 import type { ContextMenuDecision, ExclusiveInteractionSession, InteractionCancelReason, InteractionPolicy } from '../../services/events/types.js';
 import { printPixelToCoordinate, readPrintViewTransform } from './PrintCoordinateTransform.js';
@@ -34,14 +35,16 @@ export class PrintBoxSelectionAdapter {
   readonly #viewport: HTMLElement;
   readonly #coordinator: InteractionCoordinator;
   readonly #cursor: CursorPort;
+  readonly #tooltip: TooltipPort | undefined;
   #active: BoxSelectionSession | undefined;
   #disposed = false;
 
-  constructor(map: Map, viewport: HTMLElement, coordinator: InteractionCoordinator, cursor: CursorPort) {
+  constructor(map: Map, viewport: HTMLElement, coordinator: InteractionCoordinator, cursor: CursorPort, tooltip?: TooltipPort) {
     this.#map = map;
     this.#viewport = viewport;
     this.#coordinator = coordinator;
     this.#cursor = cursor;
+    this.#tooltip = tooltip;
   }
 
   select(request: PrintBoxSelectionRequest): Promise<Readonly<PrintBoxSelectionResult>> {
@@ -49,7 +52,7 @@ export class PrintBoxSelectionAdapter {
     assertRequest(request);
     assertFixedSizeFitsViewport(request, this.#viewport);
     this.#active?.cancel('replaced');
-    const session = new BoxSelectionSession(this.#map, this.#viewport, this.#coordinator, this.#cursor, request, () => {
+    const session = new BoxSelectionSession(this.#map, this.#viewport, this.#coordinator, this.#cursor, this.#tooltip, request, () => {
       if (this.#active === session) this.#active = undefined;
     });
     try {
@@ -85,6 +88,7 @@ class BoxSelectionSession implements ExclusiveInteractionSession {
   readonly #viewport: HTMLElement;
   readonly #coordinator: InteractionCoordinator;
   readonly #cursorPort: CursorPort;
+  readonly #tooltipPort: TooltipPort | undefined;
   readonly #request: PrintBoxSelectionRequest;
   readonly #onEnd: () => void;
   readonly #root: HTMLDivElement;
@@ -92,6 +96,7 @@ class BoxSelectionSession implements ExclusiveInteractionSession {
   readonly #outputBox: HTMLDivElement;
   readonly #masks: readonly HTMLDivElement[];
   #cursor: CursorViewHandle | undefined;
+  #tooltip: TooltipViewHandle | undefined;
   #resolve: ((value: Readonly<PrintBoxSelectionResult>) => void) | undefined;
   #reject: ((reason: unknown) => void) | undefined;
   #started = false;
@@ -103,11 +108,20 @@ class BoxSelectionSession implements ExclusiveInteractionSession {
   #frame: number | ReturnType<typeof globalThis.setTimeout> = 0;
   #rect: ScreenRect | undefined;
 
-  constructor(map: Map, viewport: HTMLElement, coordinator: InteractionCoordinator, cursor: CursorPort, request: PrintBoxSelectionRequest, onEnd: () => void) {
+  constructor(
+    map: Map,
+    viewport: HTMLElement,
+    coordinator: InteractionCoordinator,
+    cursor: CursorPort,
+    tooltip: TooltipPort | undefined,
+    request: PrintBoxSelectionRequest,
+    onEnd: () => void
+  ) {
     this.#map = map;
     this.#viewport = viewport;
     this.#coordinator = coordinator;
     this.#cursorPort = cursor;
+    this.#tooltipPort = tooltip;
     this.#request = request;
     this.#onEnd = onEnd;
     this.#root = document.createElement('div');
@@ -133,8 +147,10 @@ class BoxSelectionSession implements ExclusiveInteractionSession {
     this.#started = true;
     try {
       this.#viewport.append(this.#root);
+      this.#showReadyMask();
       this.#cursor = this.#cursorPort.open();
       this.#cursor.set('crosshair');
+      this.#tooltip = this.#openTooltip();
       this.#viewport.addEventListener('pointerdown', this.#onPointerDown, true);
       this.#viewport.addEventListener('pointermove', this.#onPointerMove, true);
       this.#viewport.addEventListener('pointerup', this.#onPointerUp, true);
@@ -177,17 +193,24 @@ class BoxSelectionSession implements ExclusiveInteractionSession {
     this.#origin = point;
     this.#pending = point;
     this.#dragging = true;
+    this.#updateTooltip(point, activeTooltipLines(this.#request.fixedSizeCssPixels !== undefined));
     this.#viewport.setPointerCapture?.(event.pointerId);
     if (this.#request.fixedSizeCssPixels !== undefined) this.#publishFixed(point);
   };
 
   readonly #onPointerMove = (event: PointerEvent): void => {
     const fixed = this.#request.fixedSizeCssPixels !== undefined;
-    if (this.#ended || !event.isPrimary || isPrintUiTarget(event.target)) return;
+    if (this.#ended || !event.isPrimary) return;
+    if (isPrintUiTarget(event.target)) {
+      this.#tooltip?.hide();
+      return;
+    }
+    const point = localPoint(event, this.#viewport);
+    this.#updateTooltip(point, this.#dragging ? activeTooltipLines(fixed) : readyTooltipLines(fixed));
     if (!fixed && (!this.#dragging || event.pointerId !== this.#pointerId)) return;
     if (fixed && this.#dragging && event.pointerId !== this.#pointerId) return;
     consume(event);
-    this.#pending = localPoint(event, this.#viewport);
+    this.#pending = point;
     if (this.#frame !== 0) return;
     this.#frame = requestFrame(() => {
       this.#frame = 0;
@@ -333,14 +356,20 @@ class BoxSelectionSession implements ExclusiveInteractionSession {
       this.#root.remove();
     } finally {
       const cursor = this.#cursor;
+      const tooltip = this.#tooltip;
       this.#cursor = undefined;
+      this.#tooltip = undefined;
       try {
-        cursor?.destroy();
+        tooltip?.destroy();
       } finally {
         try {
-          this.#coordinator.release(this);
+          cursor?.destroy();
         } finally {
-          this.#onEnd();
+          try {
+            this.#coordinator.release(this);
+          } finally {
+            this.#onEnd();
+          }
         }
       }
     }
@@ -355,14 +384,62 @@ class BoxSelectionSession implements ExclusiveInteractionSession {
     this.#origin = undefined;
     this.#pending = undefined;
     this.#rect = undefined;
+    this.#showReadyMask();
+    this.#tooltip?.update({ lines: readyTooltipLines(this.#request.fixedSizeCssPixels !== undefined) });
+  }
+
+  #showReadyMask(): void {
     this.#box.style.display = 'none';
     this.#outputBox.style.display = 'none';
-    for (const mask of this.#masks) mask.style.display = 'none';
+    const [primaryMask, ...remainingMasks] = this.#masks;
+    if (primaryMask !== undefined) {
+      primaryMask.style.display = '';
+      applyRect(primaryMask, { left: 0, top: 0, width: this.#viewport.clientWidth, height: this.#viewport.clientHeight });
+    }
+    for (const mask of remainingMasks) mask.style.display = 'none';
+  }
+
+  #openTooltip(): TooltipViewHandle | undefined {
+    if (this.#tooltipPort === undefined) return undefined;
+    const transform = readPrintViewTransform(this.#map);
+    return this.#tooltipPort.open({
+      ownerId: 'print-box-selection',
+      variant: 'draw',
+      position: printPixelToCoordinate([transform.size[0] / 2, transform.size[1] / 2], transform),
+      lines: readyTooltipLines(this.#request.fixedSizeCssPixels !== undefined),
+      offset: [15, -11],
+      visible: false
+    });
+  }
+
+  #updateTooltip(point: readonly [number, number], lines: readonly TooltipLine[]): void {
+    const tooltip = this.#tooltip;
+    if (tooltip === undefined) return;
+    try {
+      tooltip.update({ position: printPixelToCoordinate(point, readPrintViewTransform(this.#map)), lines, visible: true });
+    } catch {
+      tooltip.hide();
+    }
   }
 
   #releasePointerCapture(): void {
     if (this.#pointerId !== undefined && this.#viewport.hasPointerCapture?.(this.#pointerId)) this.#viewport.releasePointerCapture?.(this.#pointerId);
   }
+}
+
+const exitTooltipLine = Object.freeze([Object.freeze({ text: 'Esc', tone: 'exit' as const }), Object.freeze({ text: ' 退出' })]) satisfies TooltipLine;
+
+const fitReadyTooltipLines = Object.freeze(['按住鼠标左键拖拽框选打印范围', exitTooltipLine]);
+const fixedReadyTooltipLines = Object.freeze(['移动鼠标定位打印范围，单击确认', exitTooltipLine]);
+const fitActiveTooltipLines = Object.freeze(['拖拽中，松开鼠标完成框选', exitTooltipLine]);
+const fixedActiveTooltipLines = Object.freeze(['单击确认打印范围', exitTooltipLine]);
+
+function readyTooltipLines(fixed: boolean): readonly TooltipLine[] {
+  return fixed ? fixedReadyTooltipLines : fitReadyTooltipLines;
+}
+
+function activeTooltipLines(fixed: boolean): readonly TooltipLine[] {
+  return fixed ? fixedActiveTooltipLines : fitActiveTooltipLines;
 }
 
 function assertRequest(request: PrintBoxSelectionRequest): void {
@@ -425,8 +502,9 @@ function isPrintUiTarget(target: EventTarget | null): boolean {
   return (
     typeof Element !== 'undefined' &&
     target instanceof Element &&
-    target.closest('.ol-print-dialog__header, .ol-print-dialog__steps, .ol-print-dialog__content, .ol-print-dialog__splitter, .ol-print-dialog__preview') !==
-      null
+    target.closest(
+      '.ol-control, .ol-print-dialog__header, .ol-print-dialog__steps, .ol-print-dialog__content, .ol-print-dialog__splitter, .ol-print-dialog__preview'
+    ) !== null
   );
 }
 

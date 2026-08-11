@@ -1,15 +1,18 @@
 import Feature from 'ol/Feature.js';
+import ImageState from 'ol/ImageState.js';
 import LineString from 'ol/geom/LineString.js';
 import Point from 'ol/geom/Point.js';
 import Polygon from 'ol/geom/Polygon.js';
 import RenderFeature from 'ol/render/Feature.js';
 import CircleStyle from 'ol/style/Circle.js';
 import Icon from 'ol/style/Icon.js';
+import { shared as iconImageCache } from 'ol/style/IconImageCache.js';
 import RegularShape from 'ol/style/RegularShape.js';
 import Style, { type StyleFunction, type StyleLike } from 'ol/style/Style.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
+import { IsolatedCanvasIcon } from '../src/adapters/openlayers/style/IsolatedCanvasIcon.js';
 import { createTransparentStyleProxy, StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import { createPatternFill, drawPatternFill, normalizePatternFill, type PatternCanvasContext } from '../src/adapters/openlayers/style/pattern.js';
 import type { PatternFillSpec, StyleSpec } from '../src/core/style/types.js';
@@ -126,6 +129,70 @@ describe('StyleCompiler', () => {
     'utils-pattern-fill-normalize',
     'utils-pattern-fill-render'
   );
+
+  it('uses only the supplied frozen frame for one-off structured compilation', () => {
+    const getViewRotation = vi.fn(() => {
+      throw new Error('active View rotation must not be read');
+    });
+    const getLineworkViewport = vi.fn(() => {
+      throw new Error('active View extent must not be read');
+    });
+    const compiler = new StyleCompiler(new NativeRefRegistry(), { getViewRotation, getLineworkViewport });
+
+    const styles = compiler.compileAt(
+      {
+        symbol: { type: 'icon', src: iconSource, displacement: [10, 0], rotateWithView: true },
+        linework: {
+          tracks: [{ offset: 0, stroke: { color: '#1677ff', width: 2 } }],
+          decorations: [
+            {
+              placement: { kind: 'repeat', spacing: 20 },
+              sequence: [
+                {
+                  primitives: [{ type: 'circle', center: [0, 0], radius: 2, fill: { type: 'solid', color: '#ff4d4f' } }]
+                }
+              ]
+            }
+          ],
+          contour: { kind: 'open' }
+        }
+      },
+      line([
+        [0, 0],
+        [100, 0]
+      ]),
+      { resolution: 1, viewRotation: Math.PI / 2, viewport: { extent: [20, -10, 40, 10], renderBufferPx: 0 } }
+    );
+
+    const icon = styles.find((style) => style.getImage() instanceof Icon)?.getImage() as Icon | undefined;
+    expect(icon?.getDisplacement()[0]).toBeCloseTo(0);
+    expect(icon?.getDisplacement()[1]).toBeCloseTo(10);
+    expect(styles.length).toBeGreaterThan(1);
+    expect(getViewRotation).not.toHaveBeenCalled();
+    expect(getLineworkViewport).not.toHaveBeenCalled();
+  });
+
+  it('uses an isolated loaded canvas without advancing an active IconImage for the same source', () => {
+    const source = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="18" height="12"/%3E%23isolated';
+    const active = new Icon({ src: source, size: [18, 12] });
+    const cacheSet = vi.spyOn(iconImageCache, 'set');
+    const isolated = { width: 18, height: 12 } as HTMLCanvasElement;
+    const resolveIconImage = vi.fn(() => isolated);
+    const compiler = new StyleCompiler(new NativeRefRegistry());
+
+    const styles = compiler.compileAt({ symbol: { type: 'icon', src: source, size: [18, 12], color: '#ff0000' } }, point(), {
+      resolution: 1,
+      resolveIconImage
+    });
+    const compiled = styles[0]?.getImage();
+
+    expect(compiled).toBeInstanceOf(IsolatedCanvasIcon);
+    expect(compiled?.getImage(1)).toBe(isolated);
+    expect(resolveIconImage).toHaveBeenCalledOnce();
+    expect(active.getImageState()).toBe(ImageState.IDLE);
+    expect(cacheSet).not.toHaveBeenCalled();
+    cacheSet.mockRestore();
+  });
 
   it('透明代理复用克隆并保留 PatternFill、Icon、Text 与 Decoration 的布局语义', () => {
     const { compiler } = compilerWithCanvas();

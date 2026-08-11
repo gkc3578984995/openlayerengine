@@ -21,6 +21,7 @@ import { OverlayAdapter } from '../adapters/openlayers/OverlayAdapter.js';
 import { PrintBoxSelectionAdapter } from '../adapters/openlayers/PrintBoxSelectionAdapter.js';
 import { PrintGeometryHitAdapter } from '../adapters/openlayers/PrintGeometryHitAdapter.js';
 import { PrintMapRenderer } from '../adapters/openlayers/PrintMapRenderer.js';
+import { PrintLegendGraphicRenderer } from '../adapters/openlayers/PrintLegendGraphicRenderer.js';
 import { PrintViewAdapter } from '../adapters/openlayers/PrintViewAdapter.js';
 import { ShapeProjectionAdapter } from '../adapters/openlayers/ShapeProjectionAdapter.js';
 import { ShapePresentationAdapter } from '../adapters/openlayers/ShapePresentationAdapter.js';
@@ -301,13 +302,14 @@ export function createEngineContext(options: EarthOptions = {}): EngineContext {
     rollback.push(() => controlService.destroy());
 
     const printView = new PrintViewAdapter(map);
-    const printBoxSelection = new PrintBoxSelectionAdapter(map, viewport, coordinator, interactionCursor);
+    const printBoxSelection = new PrintBoxSelectionAdapter(map, viewport, coordinator, interactionCursor, interactionTooltip);
     const printMapRenderer = new PrintMapRenderer(map, { layers: layerManager, layerAdapter, binding, animations, styles: styleCompiler });
     const browserPrint = new BrowserPrintAdapter();
     const worldWidth = olView.getProjection().canWrapX() ? getWorldWidth(olView) : undefined;
     const printLegendBuilder = new PrintLegendBuilder({
       store,
       layers: layerManager,
+      shapes,
       geometryHit: new PrintGeometryHitAdapter(binding, {
         map,
         layers: layerAdapter,
@@ -315,6 +317,7 @@ export function createEngineContext(options: EarthOptions = {}): EngineContext {
       })
     });
     const printSnapshot = new PrintSnapshotService({ store, mapRenderer: printMapRenderer, legendBuilder: printLegendBuilder, animations });
+    const printLegendGraphics = new PrintLegendGraphicRenderer(shapes, styleCompiler);
     const print = new PrintFacadeImpl({
       target: viewport,
       view: printView,
@@ -323,7 +326,8 @@ export function createEngineContext(options: EarthOptions = {}): EngineContext {
       snapshot: printSnapshot,
       pageRenderer: new PrintPageRenderer(printPageTokens),
       browserPrint,
-      legendBuilder: printLegendBuilder
+      legendBuilder: printLegendBuilder,
+      legendGraphicRenderer: printLegendGraphics
     });
     rollback.push(() => print.destroy());
 

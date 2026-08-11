@@ -6,6 +6,7 @@ import type {
   PrintLegendLayoutSpec,
   PrintLegendResult,
   PrintLegendSymbolSpec,
+  PrintStructuredLegendSymbol,
   PrintPlan,
   PrintResolvedRange,
   PrintSpec,
@@ -20,6 +21,18 @@ interface PrintDialogCapabilitiesPort {
   readonly pdf: boolean;
   readonly browserPrint: boolean;
   readonly limits: Readonly<{ minDpi: number; maxDpi: number }>;
+}
+
+interface PrintDialogLegendGraphicResourcesPort {
+  readonly resolve: (symbol: Readonly<PrintLegendSymbolSpec>) => CanvasImageSource | undefined;
+  destroy(): void;
+}
+
+interface PrintDialogLegendGraphicRendererPort {
+  prepare(
+    legend: Readonly<PrintLegendResult>,
+    options: Readonly<{ signal: AbortSignal; timeoutMs: number; pixelRatio?: number }>
+  ): Promise<PrintDialogLegendGraphicResourcesPort>;
 }
 
 interface PrintDialogPreviewResult {
@@ -97,6 +110,7 @@ interface PrintDialogAdapterOptions {
   readonly session: PrintDialogSessionPort;
   readonly target: HTMLElement;
   readonly capabilities: Readonly<PrintDialogCapabilitiesPort>;
+  readonly legendGraphicRenderer?: PrintDialogLegendGraphicRendererPort;
   readonly embedded?: boolean;
   readonly onDestroy?: () => void;
 }
@@ -119,7 +133,6 @@ interface MutablePrintDraft {
   marginLeftMm: number;
   dpi: number;
   rangeMode: 'view' | 'box';
-  scaleMode: 'fit' | 'fixed';
   denominator: number;
   content: NonNullable<PrintSpec['content']>;
   resources: PrintSpec['resources'];
@@ -136,6 +149,17 @@ interface MutableIconLegendDraft {
   crossOrigin: '' | 'anonymous' | 'use-credentials';
 }
 
+interface LocalIconDisplay {
+  readonly src: string;
+  readonly fileName: string;
+}
+
+interface RasterizedLocalIcon {
+  readonly src: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 type PrintPreviewDisplayMode = 'fit' | 'actual';
 type PrintPreviewUiState = 'empty' | 'updating' | 'ready' | 'error';
 
@@ -149,12 +173,21 @@ interface LiveInputScheduler {
 const steps = Object.freeze(['版式设置', '范围选择', '自动图例', '手动图例', '预览导出']);
 const classificationSuggestions = Object.freeze(['公开', '内部', '秘密', '机密', '机密★30年', '绝密']);
 const splitLayout = Object.freeze({ dividerWidth: 10, minInputPx: 420, minPreviewPx: 360, stackedMaxWidthPx: 800 });
+const maximumLocalIconBytes = 5 * 1024 * 1024;
+const maximumLocalIconPixels = 16_000_000;
+const printDpiOptions = Object.freeze([
+  { value: 96, label: '低（96 DPI）' },
+  { value: 150, label: '中（150 DPI）' },
+  { value: 300, label: '高（300 DPI）' },
+  { value: 600, label: '超高（600 DPI）' }
+]);
 let printDialogSequence = 0;
 
 /** 内置五屏打印工作台；地图计算全部委托给同一个 PrintSession。 */
 export class PrintDialogAdapter {
   readonly session: PrintDialogSessionPort;
   readonly #capabilities: Readonly<PrintDialogCapabilitiesPort>;
+  readonly #legendGraphicRenderer: PrintDialogLegendGraphicRendererPort | undefined;
   readonly #onDestroy: (() => void) | undefined;
   readonly #embedded: boolean;
   readonly #previousActiveElement: HTMLElement | null;
@@ -196,6 +229,16 @@ export class PrintDialogAdapter {
   readonly #collapsedLegendGroups = new Set<string>();
   readonly #iconValidationGenerations = new Map<string, number>();
   readonly #iconValidationControllers = new Map<string, AbortController>();
+  readonly #localIconDisplays = new Map<string, Readonly<LocalIconDisplay>>();
+  readonly #automaticLegendSymbols = new Map<string, Readonly<{ sourceKey: string; symbol: Readonly<PrintStructuredLegendSymbol> }>>();
+  readonly #contentStructuredSwatches = new Map<HTMLElement, Readonly<PrintStructuredLegendSymbol>>();
+  readonly #paperStructuredSwatches = new Map<HTMLElement, Readonly<PrintStructuredLegendSymbol>>();
+  #legendGraphicResources: PrintDialogLegendGraphicResourcesPort | undefined;
+  #legendGraphicController: AbortController | undefined;
+  #legendGraphicGeneration = 0;
+  #legendGraphicRequestKey: string | undefined;
+  #legendGraphicStatus: 'idle' | 'pending' | 'ready' | 'error' = 'idle';
+  #legendGraphicError: string | undefined;
   readonly #liveScheduler: LiveInputScheduler = {
     schedule: (commit) => {
       if (this.#liveInputTimer !== undefined) globalThis.clearTimeout(this.#liveInputTimer);
@@ -235,11 +278,13 @@ export class PrintDialogAdapter {
   constructor(options: PrintDialogAdapterOptions) {
     this.session = options.session;
     this.#capabilities = options.capabilities;
+    this.#legendGraphicRenderer = options.legendGraphicRenderer;
     this.#onDestroy = options.onDestroy;
     this.#embedded = options.embedded === true;
     this.#previousActiveElement = (document.activeElement as HTMLElement | null) ?? null;
-    const normalizeInitialExtent = options.session.spec?.range.source.mode === 'extent';
-    this.#draft = draftFromSpec(options.session.spec);
+    const initialSpec = options.session.spec;
+    const normalizeInitialSpec = requiresBuiltInSpecNormalization(initialSpec);
+    this.#draft = draftFromSpec(initialSpec);
     this.#lastValidationRevision = options.session.validation.revision;
     this.#root = element('div', 'ol-print-dialog');
     this.#root.classList.toggle('ol-print-dialog--embedded', this.#embedded);
@@ -302,12 +347,12 @@ export class PrintDialogAdapter {
         this.session.on('specchange', ({ spec, revision }) => {
           const external = !this.#committingDraft;
           this.#syncDraftFromSpec(spec, external);
-          if (external && spec.range.source.mode === 'extent') {
+          if (external && requiresBuiltInSpecNormalization(spec)) {
             const normalized = this.#applyDraft(spec.legend);
             this.#markPreviewUpdating(this.session.validation.revision);
             this.#render();
             if (normalized) {
-              this.#showMessage('内置界面不编辑外部坐标范围，已切换为当前视图。', 'info');
+              this.#showMessage(builtInNormalizationMessage(spec), 'info');
               this.#queuePreview();
             }
             return;
@@ -368,9 +413,9 @@ export class PrintDialogAdapter {
         resizeObserver.observe(this.#preview);
         own(() => resizeObserver.disconnect());
       }
-      if (this.session.spec === undefined || normalizeInitialExtent) this.#applyDraft();
+      if (this.session.spec === undefined || normalizeInitialSpec) this.#applyDraft();
       this.#render();
-      if (normalizeInitialExtent) this.#showMessage('内置界面不编辑外部坐标范围，已切换为当前视图。', 'info');
+      if (normalizeInitialSpec && initialSpec !== undefined) this.#showMessage(builtInNormalizationMessage(initialSpec), 'info');
       this.#queuePreview();
     } catch (error) {
       this.#teardown();
@@ -412,8 +457,19 @@ export class PrintDialogAdapter {
     this.#invalidNumericFields.clear();
     for (const controller of this.#iconValidationControllers.values()) controller.abort();
     this.#iconValidationControllers.clear();
+    this.#legendGraphicGeneration += 1;
+    this.#legendGraphicController?.abort();
+    this.#legendGraphicController = undefined;
+    this.#legendGraphicResources?.destroy();
+    this.#legendGraphicResources = undefined;
+    this.#legendGraphicStatus = 'idle';
+    this.#legendGraphicError = undefined;
+    this.#contentStructuredSwatches.clear();
+    this.#paperStructuredSwatches.clear();
     for (const dispose of this.#disposers.splice(0)) dispose();
     this.#iconValidationGenerations.clear();
+    this.#localIconDisplays.clear();
+    this.#automaticLegendSymbols.clear();
     this.#revokePreviewUrl();
     this.#root.remove();
     if (!this.#embedded && this.#previousActiveElement !== null && this.#previousActiveElement.isConnected !== false) this.#previousActiveElement.focus();
@@ -512,6 +568,8 @@ export class PrintDialogAdapter {
 
   #render(): void {
     if (this.#state !== 'open') return;
+    this.#rememberAutomaticLegendSymbols(this.session.legendResult);
+    this.#contentStructuredSwatches.clear();
     const previousScroll = this.#renderedStep === this.#step ? this.#scrollContent() : undefined;
     const scrollPosition = previousScroll === undefined ? undefined : { top: previousScroll.scrollTop, left: previousScroll.scrollLeft };
     this.#root.classList.toggle('is-selecting', this.#step === 1 && this.#draft.rangeMode === 'box');
@@ -537,6 +595,7 @@ export class PrintDialogAdapter {
       currentScroll.scrollTop = scrollPosition.top;
       currentScroll.scrollLeft = scrollPosition.left;
     }
+    this.#syncLegendGraphics();
   }
 
   #fixActionArea(): void {
@@ -570,7 +629,7 @@ export class PrintDialogAdapter {
   }
 
   #renderLayoutStep(): void {
-    this.#content.append(sectionHeading('1. 版式设置', '设置纸张、比例尺和地图整饰文字。右侧始终显示完整纸张。'));
+    this.#content.append(sectionHeading('1. 版式设置', '设置纸张、DPI 和地图整饰文字。右侧始终显示完整纸张。'));
     const form = element('div', 'ol-print-form');
     form.append(
       textField(
@@ -613,8 +672,11 @@ export class PrintDialogAdapter {
         ],
         (value) => this.#updateMarginMode(value as MutablePrintDraft['marginMode'])
       ),
-      this.#liveNumberField('DPI', 'dpi', this.#draft.dpi, this.#capabilities.limits.minDpi, this.#capabilities.limits.maxDpi, 1, (value, final) =>
-        this.#updateDraft('dpi', value, final)
+      selectField(
+        'DPI',
+        String(this.#draft.dpi),
+        printDpiOptions.map(({ value, label }) => [String(value), label] as const),
+        (value) => this.#updateDraft('dpi', Number(value))
       ),
       selectField(
         '范围来源',
@@ -624,15 +686,6 @@ export class PrintDialogAdapter {
           ['box', '框选范围']
         ],
         (value) => this.#updateDraft('rangeMode', value as MutablePrintDraft['rangeMode'])
-      ),
-      selectField(
-        '比例尺',
-        this.#draft.scaleMode,
-        [
-          ['fit', '适配范围'],
-          ['fixed', '固定比例尺']
-        ],
-        (value) => this.#updateDraft('scaleMode', value as MutablePrintDraft['scaleMode'])
       )
     );
     if (this.#draft.paperSize === 'custom') {
@@ -665,13 +718,6 @@ export class PrintDialogAdapter {
         )
       );
     }
-    if (this.#draft.scaleMode === 'fixed') {
-      form.append(
-        this.#liveNumberField('比例尺 1∶', 'denominator', this.#draft.denominator, 1, 1_000_000_000, 100, (value, final) =>
-          this.#updateDraft('denominator', value, final)
-        )
-      );
-    }
     const metrics = element('dl', 'ol-print-summary ol-print-summary--metrics');
     const plan = this.session.plan;
     const pageSize = plan?.mapFrameMm;
@@ -697,7 +743,7 @@ export class PrintDialogAdapter {
     );
     const summary = element('dl', 'ol-print-summary');
     description(summary, '范围来源', rangeLabel(this.#draft.rangeMode));
-    description(summary, '比例尺规则', this.#draft.scaleMode === 'fit' ? '完整范围适配纸张' : `固定 1∶${formatInteger(this.#draft.denominator)}`);
+    description(summary, '比例尺规则', '完整范围适配纸张');
     description(summary, '状态', this.session.plan === undefined ? '尚未解析范围' : '范围已解析');
     if (this.session.plan !== undefined) {
       description(summary, '来源范围', formatExtent(this.session.plan.range.sourceExtent));
@@ -733,7 +779,10 @@ export class PrintDialogAdapter {
       description(summary, '命中目标', `${hits} 个`);
       description(summary, '最终比例尺', `1∶${formatInteger(this.session.plan?.range.denominator ?? this.#draft.denominator)}`);
       description(summary, '可见性依据', '最终打印足迹、最终比例尺、图层/Element 可见状态与命中结果');
-      this.#content.append(summary, legendList(result));
+      this.#content.append(
+        summary,
+        legendList(result, (swatch, symbol) => this.#applyLegendSwatch(swatch, symbol, 'content'))
+      );
     }
     this.#content.append(validationPanel(this.session.validation.issues, result?.warnings ?? this.session.validation.warnings));
     this.#content.append(
@@ -828,11 +877,10 @@ export class PrintDialogAdapter {
     this.#content.append(previewModes);
     const pixelSize = this.session.plan?.outputSizePx;
     if (pixelSize !== undefined) this.#content.append(notice(`输出尺寸：${pixelSize[0]} × ${pixelSize[1]} px，${this.#draft.dpi} DPI`, 'info'));
-    const png = button('导出 PNG', 'ol-print-button ol-print-button--primary', () => void this.#export({ format: 'png' }));
-    const browserPrint = button('浏览器打印', 'ol-print-button', () => void this.#export({ format: 'browser-print', documentTitle: this.#draft.title }));
+    const png = button('导出PNG', 'ol-print-button ol-print-button--primary', () => void this.#export({ format: 'png' }));
+    const browserPrint = button('打印', 'ol-print-button', () => void this.#export({ format: 'browser-print', documentTitle: this.#draft.title }));
     browserPrint.disabled = !this.#capabilities.browserPrint;
-    const recoverablePreviewFailure = validation.issues.some((issue) => isRecoverableResourceIssue(issue.code)) || this.#previewUiState === 'error';
-    const finalPreview = button(recoverablePreviewFailure ? '重试资源并刷新' : '刷新最终预览', 'ol-print-button', () => void this.#previewPage('final'));
+    const finalPreview = button('刷新', 'ol-print-button', () => void this.#previewPage('final'));
     const structuralPreviewIssue = validation.issues.some((issue) => !isRecoverableResourceIssue(issue.code));
     finalPreview.disabled =
       this.#draftError !== undefined ||
@@ -956,11 +1004,12 @@ export class PrintDialogAdapter {
     down.setAttribute('aria-label', `下移分组 ${group.title}`);
     down.disabled = index === groups.length - 1;
     const automatic = this.#manualLegend(result).items.some((item) => item.groupId === group.id && item.sourceKey !== undefined);
-    const remove = button(automatic ? '从输出隐藏分组' : '删除分组', 'ol-print-button ol-print-button--danger', () =>
-      this.#removeLegendGroup(group.id, result)
-    );
-    remove.setAttribute('aria-label', automatic ? `从输出隐藏分组 ${group.title}` : `删除分组 ${group.title} 及其条目`);
-    row.append(collapse, visible, title, up, down, remove);
+    row.append(collapse, visible, title, up, down);
+    if (!automatic) {
+      const remove = button('删除分组', 'ol-print-button ol-print-button--danger', () => this.#removeLegendGroup(group.id, result));
+      remove.setAttribute('aria-label', `删除分组 ${group.title} 及其条目`);
+      row.append(remove);
+    }
     return row;
   }
 
@@ -1001,11 +1050,12 @@ export class PrintDialogAdapter {
     const down = button('↓', 'ol-print-icon-button', () => this.#moveLegendItem(item.id, 1, result));
     down.setAttribute('aria-label', `下移 ${item.label}`);
     down.disabled = index === groupItems.length - 1;
-    const remove = button(item.sourceKey === undefined ? '删除条目' : '从输出隐藏', 'ol-print-button ol-print-button--danger', () =>
-      this.#removeLegendItem(item.id, result)
-    );
-    remove.setAttribute('aria-label', item.sourceKey === undefined ? `删除图例项 ${item.label}` : `从输出隐藏图例项 ${item.label}`);
-    primary.append(visible, label, group, up, down, remove);
+    primary.append(visible, label, group, up, down);
+    if (item.sourceKey === undefined) {
+      const remove = button('删除条目', 'ol-print-button ol-print-button--danger', () => this.#removeLegendItem(item.id, result));
+      remove.setAttribute('aria-label', `删除图例项 ${item.label}`);
+      primary.append(remove);
+    }
     row.append(primary, this.#legendSymbolEditor(item, result));
     return row;
   }
@@ -1015,12 +1065,21 @@ export class PrintDialogAdapter {
     wrapper.append(element('legend', undefined, `${item.label} 的符号`));
     const kind = document.createElement('select');
     kind.setAttribute('aria-label', `设置 ${item.label} 的符号类型`);
-    for (const [value, label] of [
+    const automaticSource = this.#automaticLegendSymbols.get(legendItemIdentity(item));
+    const structuredOption =
+      item.symbol.kind === 'structured'
+        ? ([['structured', automaticSource === undefined ? '结构化符号（只读）' : '跟随 Element 样式']] as const)
+        : automaticSource === undefined
+          ? []
+          : ([['structured', '跟随 Element 样式']] as const);
+    const kindOptions: readonly (readonly [PrintLegendSymbolSpec['kind'], string])[] = [
+      ...structuredOption,
       ['point', '点'],
       ['line', '线'],
       ['polygon', '面'],
       ['icon', '图标']
-    ] as const) {
+    ];
+    for (const [value, label] of kindOptions) {
       const option = document.createElement('option');
       option.value = value;
       option.textContent = label;
@@ -1030,6 +1089,23 @@ export class PrintDialogAdapter {
     const details = element('div', 'ol-print-symbol-editor__details');
     const renderDetails = (symbolKind: PrintLegendSymbolSpec['kind'], symbol = item.symbol): void => {
       details.replaceChildren();
+      if (symbolKind === 'structured') {
+        const follow = element('div', 'ol-print-symbol-editor__follow');
+        const swatch = element('i');
+        if (symbol.kind === 'structured') this.#applyLegendSwatch(swatch, symbol, 'content');
+        follow.append(
+          swatch,
+          element(
+            'span',
+            undefined,
+            automaticSource === undefined
+              ? '该结构化符号按当前打印配置只读展示；选择其他类型后可改为基础自定义符号。'
+              : '该符号跟随 Element 的图形主体样式；文字不会进入自动图例。选择其他类型可改为自定义符号。'
+          )
+        );
+        details.append(follow);
+        return;
+      }
       if (symbolKind === 'icon') {
         const icon = symbol.kind === 'icon' ? symbol : undefined;
         details.append(this.#iconSymbolEditor(item, result, icon));
@@ -1111,6 +1187,17 @@ export class PrintDialogAdapter {
     renderDetails(item.symbol.kind);
     kind.addEventListener('change', () => {
       const symbolKind = kind.value as PrintLegendSymbolSpec['kind'];
+      if (symbolKind === 'structured') {
+        if (automaticSource === undefined) {
+          renderDetails(symbolKind);
+          return;
+        }
+        this.#clearLegendFieldErrors(item.id);
+        this.#abortIconValidation(item.id);
+        this.#localIconDisplays.delete(item.id);
+        this.#updateLegendItem(item.id, result, { sourceKey: automaticSource.sourceKey, symbol: automaticSource.symbol });
+        return;
+      }
       if (symbolKind === 'icon') {
         this.#clearLegendFieldErrors(item.id);
         this.#syncDraftValidity();
@@ -1119,6 +1206,7 @@ export class PrintDialogAdapter {
       }
       this.#clearLegendFieldErrors(item.id);
       this.#abortIconValidation(item.id);
+      this.#localIconDisplays.delete(item.id);
       this.#updateLegendItem(item.id, result, { symbol: symbolForKind(symbolKind, item.symbol) });
     });
     wrapper.append(field('符号类型', kind), details);
@@ -1181,55 +1269,110 @@ export class PrintDialogAdapter {
       crossOrigin: symbol?.crossOrigin ?? ''
     };
     const editor = element('div', 'ol-print-symbol-editor__icon');
+    editor.setAttribute('aria-busy', 'false');
     const status = element('div', 'ol-print-symbol-editor__status');
+    status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
-    const validate = (): void => void this.#validateIconAndUpdate(item.id, result, draft, status);
-    editor.append(
-      textField(
-        '图标地址',
-        draft.src,
-        (value) => {
-          draft.src = value;
-          validate();
-        },
-        'https://example.com/icon.png'
-      ),
-      numberField('图标宽度', draft.width, 0.1, 100000, 0.1, (value) => {
-        draft.width = value;
+    const embeddedSource = isEmbeddedImageSource(draft.src);
+    const localDisplay = this.#localIconDisplays.get(item.id);
+    if (embeddedSource) {
+      const description = localDisplay?.src === draft.src ? `本地图片：${localDisplay.fileName}` : '内嵌图片图标';
+      setIconStatus(
+        status,
+        `${description}（${formatInteger(draft.width)} × ${formatInteger(draft.height)}），不会显示冗长的 Data URL。`,
+        'success',
+        localDisplay?.src === draft.src ? { src: draft.src, fileName: localDisplay.fileName } : undefined
+      );
+    }
+
+    const busyButtons: HTMLButtonElement[] = [];
+    const setBusy = (busy: boolean): void => {
+      editor.setAttribute('aria-busy', String(busy));
+      for (const control of busyButtons) control.disabled = busy;
+    };
+    let uiOperationGeneration = 0;
+    const run = (operation: () => Promise<void>): void => {
+      const generation = ++uiOperationGeneration;
+      setBusy(true);
+      void operation().finally(() => {
+        if (uiOperationGeneration === generation) setBusy(false);
+      });
+    };
+    const validate = (): void => {
+      run(() => this.#validateIconAndUpdate(item.id, result, draft, status));
+    };
+
+    const source = element('div', 'ol-print-symbol-editor__icon-source');
+    const sourceField = textField(
+      '图标地址',
+      embeddedSource ? '' : draft.src,
+      (value) => {
+        if (value.trim().length === 0 && isEmbeddedImageSource(draft.src)) return;
+        draft.src = value;
         validate();
-      }),
-      numberField('图标高度', draft.height, 0.1, 100000, 0.1, (value) => {
-        draft.height = value;
-        validate();
-      }),
-      numberField('锚点 X', draft.anchorX, -100000, 100000, 0.1, (value) => {
-        draft.anchorX = value;
-        validate();
-      }),
-      numberField('锚点 Y', draft.anchorY, -100000, 100000, 0.1, (value) => {
-        draft.anchorY = value;
-        validate();
-      }),
-      selectField(
-        '跨域模式',
-        draft.crossOrigin,
-        [
-          ['', '不设置'],
-          ['anonymous', '匿名请求'],
-          ['use-credentials', '携带凭据']
-        ],
-        (value) => {
-          draft.crossOrigin = value as MutableIconLegendDraft['crossOrigin'];
-          validate();
-        }
-      ),
-      button('验证并应用图标', 'ol-print-button', validate),
-      status
+      },
+      embeddedSource ? (localDisplay?.src === draft.src ? '已使用本地图片；输入地址可替换' : '已使用内嵌图片；输入地址可替换') : 'https://example.com/icon.png'
     );
+    sourceField.classList.add('ol-print-symbol-editor__icon-url');
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.multiple = false;
+    fileInput.tabIndex = -1;
+    fileInput.className = 'ol-print-symbol-editor__file-input';
+    fileInput.setAttribute('aria-label', `选择 ${item.label} 的本地图片文件`);
+    const selectLocal = button('选择本地图片', 'ol-print-button ol-print-button--secondary ol-print-symbol-editor__icon-file-button', () => fileInput.click());
+    busyButtons.push(selectLocal);
+    selectLocal.setAttribute('aria-label', `选择 ${item.label} 的本地图片`);
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.item(0) ?? fileInput.files?.[0];
+      fileInput.value = '';
+      if (file === undefined) return;
+      run(() => this.#rasterizeLocalIconAndUpdate(item.id, result, draft, file, status));
+    });
+    source.append(sourceField, fileInput, selectLocal);
+
+    const width = numberField('图标宽度', draft.width, 0.1, 100000, 0.1, (value) => {
+      draft.width = value;
+      validate();
+    });
+    const height = numberField('图标高度', draft.height, 0.1, 100000, 0.1, (value) => {
+      draft.height = value;
+      validate();
+    });
+    const anchorX = numberField('锚点 X', draft.anchorX, -100000, 100000, 0.1, (value) => {
+      draft.anchorX = value;
+      validate();
+    });
+    const anchorY = numberField('锚点 Y', draft.anchorY, -100000, 100000, 0.1, (value) => {
+      draft.anchorY = value;
+      validate();
+    });
+    const crossOrigin = selectField(
+      '跨域模式',
+      draft.crossOrigin,
+      [
+        ['', '不设置'],
+        ['anonymous', '匿名请求'],
+        ['use-credentials', '携带凭据']
+      ],
+      (value) => {
+        draft.crossOrigin = value as MutableIconLegendDraft['crossOrigin'];
+        validate();
+      },
+      { disabled: embeddedSource }
+    );
+    crossOrigin.classList.add('ol-print-symbol-editor__icon-cross-origin');
+    const actions = element('div', 'ol-print-symbol-editor__icon-actions');
+    const apply = button('验证并应用图标', 'ol-print-button ol-print-button--primary', validate);
+    busyButtons.push(apply);
+    actions.append(apply);
+    editor.append(source, width, height, anchorX, anchorY, crossOrigin, actions, status);
     return editor;
   }
 
   #renderPaper(): void {
+    this.#paperStructuredSwatches.clear();
     this.#preview.replaceChildren();
     const actual = this.#step === 4 && this.#previewDisplayMode === 'actual';
     this.#preview.classList.toggle('ol-print-dialog__preview--actual', actual);
@@ -1329,12 +1472,108 @@ export class PrintDialogAdapter {
     for (const item of items) {
       const row = element('span');
       const swatch = element('i');
-      applySymbolSwatch(swatch, item.symbol);
+      this.#applyLegendSwatch(swatch, item.symbol, 'paper');
       row.append(swatch, document.createTextNode(paperLegendItemText(item)));
       legend.append(row);
     }
     if (items.length > 0) legend.append(element('small', 'ol-print-paper__legend-count', `共 ${items.length} 项`));
     return legend;
+  }
+
+  #applyLegendSwatch(element: HTMLElement, symbol: Readonly<PrintLegendSymbolSpec>, surface: 'content' | 'paper'): void {
+    if (symbol.kind !== 'structured' || this.#legendGraphicRenderer === undefined) {
+      applySymbolSwatch(element, symbol, this.#legendGraphicResources?.resolve);
+      return;
+    }
+    this.#paintStructuredLegendSwatch(element, symbol);
+    (surface === 'content' ? this.#contentStructuredSwatches : this.#paperStructuredSwatches).set(element, symbol);
+  }
+
+  #paintStructuredLegendSwatch(element: HTMLElement, symbol: Readonly<PrintStructuredLegendSymbol>): void {
+    resetSymbolSwatch(element);
+    element.classList.add('ol-print-symbol-swatch', 'ol-print-symbol-swatch--structured');
+    try {
+      const graphic = this.#legendGraphicResources?.resolve(symbol);
+      if (graphic !== undefined && drawLegendGraphicSwatch(element, graphic)) {
+        element.setAttribute('aria-label', '结构化图例真实小样');
+        element.setAttribute('title', '结构化图例真实小样');
+        return;
+      }
+    } catch {
+      // 统一落入显式错误状态，不以 CSS 近似冒充真实小样。
+    }
+    const failed = this.#legendGraphicStatus === 'error' || this.#legendGraphicStatus === 'ready';
+    element.classList.add(failed ? 'ol-print-symbol-swatch--graphic-error' : 'ol-print-symbol-swatch--graphic-pending');
+    element.textContent = failed ? '!' : '…';
+    const message = failed ? (this.#legendGraphicError ?? '结构化图例小样未能生成，请重试。') : '结构化图例小样正在生成。';
+    element.setAttribute('aria-label', message);
+    element.setAttribute('title', message);
+  }
+
+  #syncLegendGraphics(): void {
+    const renderer = this.#legendGraphicRenderer;
+    if (renderer === undefined) return;
+    const legend = this.session.legendResult;
+    const timeoutMs = this.#draft.resources?.timeoutMs ?? 10_000;
+    const pixelRatio = legendGraphicPixelRatio();
+    const requestKey = legend === undefined ? undefined : legendGraphicRequestKey(legend, timeoutMs, pixelRatio);
+    if (requestKey === this.#legendGraphicRequestKey) return;
+    this.#legendGraphicRequestKey = requestKey;
+    const generation = ++this.#legendGraphicGeneration;
+    this.#legendGraphicController?.abort();
+    this.#legendGraphicController = undefined;
+    this.#legendGraphicStatus = requestKey === undefined ? 'idle' : 'pending';
+    this.#legendGraphicError = undefined;
+    this.#refreshStructuredLegendSwatches();
+    if (legend === undefined || requestKey === undefined) {
+      this.#legendGraphicResources?.destroy();
+      this.#legendGraphicResources = undefined;
+      return;
+    }
+    const controller = new AbortController();
+    this.#legendGraphicController = controller;
+    let preparation: Promise<PrintDialogLegendGraphicResourcesPort>;
+    try {
+      preparation = renderer.prepare(legend, { signal: controller.signal, timeoutMs, pixelRatio });
+    } catch (error) {
+      if (this.#legendGraphicController === controller) this.#legendGraphicController = undefined;
+      if (this.#legendGraphicGeneration === generation) {
+        this.#legendGraphicRequestKey = undefined;
+        this.#legendGraphicStatus = 'error';
+        this.#legendGraphicError = legendGraphicFailureMessage(error);
+        this.#refreshStructuredLegendSwatches();
+      }
+      return;
+    }
+    void preparation
+      .then((resources) => {
+        if (this.#state !== 'open' || this.#legendGraphicGeneration !== generation || controller.signal.aborted) {
+          resources.destroy();
+          return;
+        }
+        const previous = this.#legendGraphicResources;
+        this.#legendGraphicResources = resources;
+        if (previous !== resources) previous?.destroy();
+        this.#legendGraphicStatus = 'ready';
+        this.#legendGraphicError = undefined;
+        this.#refreshStructuredLegendSwatches();
+      })
+      .catch((error: unknown) => {
+        if (this.#state === 'open' && this.#legendGraphicGeneration === generation && !controller.signal.aborted) {
+          this.#legendGraphicRequestKey = undefined;
+          this.#legendGraphicStatus = 'error';
+          this.#legendGraphicError = legendGraphicFailureMessage(error);
+          this.#refreshStructuredLegendSwatches();
+        }
+      })
+      .finally(() => {
+        if (this.#legendGraphicController === controller) this.#legendGraphicController = undefined;
+      });
+  }
+
+  #refreshStructuredLegendSwatches(): void {
+    for (const [element, symbol] of this.#contentStructuredSwatches) this.#paintStructuredLegendSwatch(element, symbol);
+    for (const [element, symbol] of this.#paperStructuredSwatches) this.#paintStructuredLegendSwatch(element, symbol);
   }
 
   #liveNumberField(
@@ -1386,7 +1625,7 @@ export class PrintDialogAdapter {
       if (active === 'uniform') {
         for (const field of ['marginTopMm', 'marginRightMm', 'marginBottomMm', 'marginLeftMm']) this.#invalidNumericFields.delete(field);
       } else this.#invalidNumericFields.delete('marginMm');
-    } else if (key === 'scaleMode' && value !== 'fixed') this.#invalidNumericFields.delete('denominator');
+    }
     this.#applyingLiveDraft = !final;
     const applied = this.#applyDraft();
     this.#applyingLiveDraft = false;
@@ -1437,7 +1676,7 @@ export class PrintDialogAdapter {
   }
 
   #syncDraftFromSpec(spec: Readonly<PrintSpec>, external: boolean): void {
-    Object.assign(this.#draft, draftFromSpec(spec));
+    Object.assign(this.#draft, draftFromSpec(spec, external ? undefined : this.#draft.marginMode));
     if (!external) return;
     this.#liveScheduler.cancel();
     this.#invalidNumericFields.clear();
@@ -1445,6 +1684,7 @@ export class PrintDialogAdapter {
     for (const controller of this.#iconValidationControllers.values()) controller.abort();
     this.#iconValidationControllers.clear();
     this.#iconValidationGenerations.clear();
+    this.#localIconDisplays.clear();
   }
 
   async #selectArea(): Promise<void> {
@@ -1474,6 +1714,8 @@ export class PrintDialogAdapter {
 
   async #restoreAutoLegend(): Promise<void> {
     for (const fieldId of [...this.#invalidNumericFields.keys()]) if (fieldId.includes(':')) this.#invalidNumericFields.delete(fieldId);
+    for (const itemId of this.#localIconDisplays.keys()) this.#abortIconValidation(itemId);
+    this.#localIconDisplays.clear();
     if (this.#applyDraft({ mode: 'auto', showCounts: true })) await this.#generateLegend();
   }
 
@@ -1499,6 +1741,15 @@ export class PrintDialogAdapter {
     });
     for (const item of result.items) if (!items.some((candidate) => legendItemIdentity(candidate) === legendItemIdentity(item))) items.push({ ...item });
     return { mode: 'manual', groups, items, ...(current.layout === undefined ? {} : { layout: current.layout }) };
+  }
+
+  #rememberAutomaticLegendSymbols(result: Readonly<PrintLegendResult> | undefined): void {
+    if (result === undefined) return;
+    for (const item of result.items) {
+      if (item.sourceKey !== undefined && item.symbol.kind === 'structured') {
+        this.#automaticLegendSymbols.set(legendItemIdentity(item), { sourceKey: item.sourceKey, symbol: item.symbol });
+      }
+    }
   }
 
   #updateLegendGroup(id: string, result: Readonly<PrintLegendResult>, patch: Partial<PrintLegendGroup>): void {
@@ -1527,6 +1778,7 @@ export class PrintDialogAdapter {
       this.#commitManualLegend({ ...manual, groups: manual.groups.map((group) => (group.id === id ? { ...group, visible: false } : group)) });
       return;
     }
+    for (const item of manual.items) if (item.groupId === id) this.#localIconDisplays.delete(item.id);
     this.#commitManualLegend({
       ...manual,
       groups: manual.groups.filter((group) => group.id !== id),
@@ -1567,6 +1819,7 @@ export class PrintDialogAdapter {
       this.#commitManualLegend({ ...manual, items: manual.items.map((item) => (item.id === id ? { ...item, visible: false } : item)) });
       return;
     }
+    this.#localIconDisplays.delete(id);
     this.#commitManualLegend({ ...manual, items: normalizeItemOrders(manual.items.filter((item) => item.id !== id)) });
   }
 
@@ -1683,6 +1936,7 @@ export class PrintDialogAdapter {
         anchor: [draft.anchorX, draft.anchorY],
         ...(draft.crossOrigin === '' ? {} : { crossOrigin: draft.crossOrigin })
       };
+      if (this.#localIconDisplays.get(itemId)?.src !== symbol.src) this.#localIconDisplays.delete(itemId);
       setIconStatus(status, '图标加载成功，已应用。', 'success');
       this.#updateLegendItem(itemId, result, { symbol });
     } catch (error) {
@@ -1693,6 +1947,64 @@ export class PrintDialogAdapter {
         error instanceof PrintError && error.code === 'resource-timeout'
           ? '图标验证超时，请检查资源响应或调整资源超时时间；当前符号未提交。'
           : '图标加载失败，请检查图标地址、跨域模式或资源可用性；当前符号未提交。',
+        'error'
+      );
+    } finally {
+      if (this.#iconValidationControllers.get(itemId) === controller) this.#iconValidationControllers.delete(itemId);
+    }
+  }
+
+  async #rasterizeLocalIconAndUpdate(
+    itemId: string,
+    result: Readonly<PrintLegendResult>,
+    draft: MutableIconLegendDraft,
+    file: File,
+    status: HTMLElement
+  ): Promise<void> {
+    const generation = (this.#iconValidationGenerations.get(itemId) ?? 0) + 1;
+    this.#iconValidationGenerations.set(itemId, generation);
+    this.#abortIconValidation(itemId, false);
+    const controller = new AbortController();
+    this.#iconValidationControllers.set(itemId, controller);
+    try {
+      if (!file.type.toLowerCase().startsWith('image/')) {
+        setIconStatus(status, '请选择浏览器可识别的图片文件。', 'error');
+        return;
+      }
+      if (file.size > maximumLocalIconBytes) {
+        setIconStatus(status, '图片文件不能超过 5 MiB。', 'error');
+        return;
+      }
+      setIconStatus(status, `正在处理本地图片 ${file.name}…`, 'pending');
+      const rasterized = await rasterizeLocalLegendIcon(file, {
+        signal: controller.signal,
+        timeoutMs: this.#draft.resources?.timeoutMs ?? 10_000,
+        maximumPixels: maximumLocalIconPixels
+      });
+      if (this.#iconValidationGenerations.get(itemId) !== generation || this.#state !== 'open') return;
+      draft.src = rasterized.src;
+      draft.width = rasterized.width;
+      draft.height = rasterized.height;
+      draft.crossOrigin = '';
+      const symbol: PrintIconLegendSymbol = {
+        kind: 'icon',
+        src: rasterized.src,
+        size: [rasterized.width, rasterized.height],
+        anchor: [draft.anchorX, draft.anchorY]
+      };
+      this.#localIconDisplays.set(itemId, { src: rasterized.src, fileName: file.name });
+      setIconStatus(status, `本地图片 ${file.name} 已转为静态 PNG 并应用。`, 'success', { src: rasterized.src, fileName: file.name });
+      this.#updateLegendItem(itemId, result, { symbol });
+    } catch (error) {
+      if (this.#iconValidationGenerations.get(itemId) !== generation || this.#state !== 'open') return;
+      if (error instanceof PrintError && error.code === 'cancelled') return;
+      setIconStatus(
+        status,
+        error instanceof PrintError && error.code === 'resource-timeout'
+          ? '本地图片解码超时，请压缩图片后重试。'
+          : error instanceof Error && containsChinese(error.message)
+            ? error.message
+            : '本地图片无法解码或转换为静态 PNG。',
         'error'
       );
     } finally {
@@ -1855,13 +2167,17 @@ export class PrintDialogAdapter {
   }
 }
 
-function draftFromSpec(spec: Readonly<PrintSpec> | undefined): MutablePrintDraft {
+function draftFromSpec(spec: Readonly<PrintSpec> | undefined, preferredMarginMode?: MutablePrintDraft['marginMode']): MutablePrintDraft {
   const size = spec?.paper.size;
   const custom = typeof size === 'object' ? size : undefined;
   const source = spec?.range.source;
   const margin = spec?.paper.marginMm;
   const marginInsets = typeof margin === 'object' ? margin : undefined;
-  const uniformMargin = typeof margin === 'number' ? margin : 10;
+  const equalInsetMargin =
+    marginInsets !== undefined && marginInsets.top === marginInsets.right && marginInsets.top === marginInsets.bottom && marginInsets.top === marginInsets.left
+      ? marginInsets.top
+      : undefined;
+  const uniformMargin = typeof margin === 'number' ? margin : (equalInsetMargin ?? marginInsets?.top ?? 10);
   return {
     classification: spec?.layout.classification ?? '内部',
     title: spec?.layout.title ?? '地图打印成果图',
@@ -1872,15 +2188,14 @@ function draftFromSpec(spec: Readonly<PrintSpec> | undefined): MutablePrintDraft
     paperWidthMm: custom?.widthMm ?? 320,
     paperHeightMm: custom?.heightMm ?? 220,
     orientation: spec?.paper.orientation ?? 'landscape',
-    marginMode: marginInsets === undefined ? 'uniform' : 'sides',
+    marginMode: preferredMarginMode ?? (marginInsets === undefined || equalInsetMargin !== undefined ? 'uniform' : 'sides'),
     marginMm: uniformMargin,
     marginTopMm: marginInsets?.top ?? uniformMargin,
     marginRightMm: marginInsets?.right ?? uniformMargin,
     marginBottomMm: marginInsets?.bottom ?? uniformMargin,
     marginLeftMm: marginInsets?.left ?? uniformMargin,
-    dpi: spec?.paper.dpi ?? 150,
+    dpi: closestPrintDpi(spec?.paper.dpi),
     rangeMode: source?.mode === 'box' ? 'box' : 'view',
-    scaleMode: spec?.range.scale.mode ?? 'fit',
     denominator: spec?.range.scale.mode === 'fixed' ? spec.range.scale.denominator : 10_000,
     content: spec?.content === undefined ? { animations: 'current-frame', domOverlays: 'exclude', controls: 'exclude' } : { ...spec.content },
     resources: spec?.resources === undefined ? undefined : { ...spec.resources }
@@ -1888,13 +2203,13 @@ function draftFromSpec(spec: Readonly<PrintSpec> | undefined): MutablePrintDraft
 }
 
 function draftChangeRequiresFormRender(key: keyof MutablePrintDraft): boolean {
-  return key === 'paperSize' || key === 'marginMode' || key === 'rangeMode' || key === 'scaleMode';
+  return key === 'paperSize' || key === 'marginMode' || key === 'rangeMode';
 }
 
 function specFromDraft(draft: MutablePrintDraft, legend: PrintSpec['legend']): PrintSpec {
   const source: PrintSpec['range']['source'] = draft.rangeMode === 'box' ? { mode: 'box' } : { mode: 'view' };
   return {
-    range: { source, scale: draft.scaleMode === 'fixed' ? { mode: 'fixed', denominator: draft.denominator } : { mode: 'fit' } },
+    range: { source, scale: { mode: 'fit' } },
     paper: {
       size: draft.paperSize === 'custom' ? { widthMm: draft.paperWidthMm, heightMm: draft.paperHeightMm } : draft.paperSize,
       orientation: draft.orientation,
@@ -1915,6 +2230,27 @@ function specFromDraft(draft: MutablePrintDraft, legend: PrintSpec['legend']): P
     content: { ...draft.content },
     ...(draft.resources === undefined ? {} : { resources: { ...draft.resources } })
   };
+}
+
+function closestPrintDpi(value: number | undefined): number {
+  const target = typeof value === 'number' && Number.isFinite(value) ? value : 150;
+  return printDpiOptions.reduce((closest, candidate) => (Math.abs(candidate.value - target) < Math.abs(closest.value - target) ? candidate : closest)).value;
+}
+
+function requiresBuiltInSpecNormalization(spec: Readonly<PrintSpec> | undefined): boolean {
+  return spec !== undefined && (spec.range.source.mode === 'extent' || spec.range.scale.mode === 'fixed' || closestPrintDpi(spec.paper.dpi) !== spec.paper.dpi);
+}
+
+function builtInNormalizationMessage(spec: Readonly<PrintSpec>): string {
+  if (spec.range.source.mode === 'extent' && spec.range.scale.mode !== 'fixed' && closestPrintDpi(spec.paper.dpi) === spec.paper.dpi) {
+    return '内置界面不编辑外部坐标范围，已切换为当前视图。';
+  }
+  const changes: string[] = [];
+  if (spec.range.source.mode === 'extent') changes.push('外部坐标范围已切换为当前视图');
+  if (spec.range.scale.mode === 'fixed') changes.push('固定比例尺已切换为适配范围');
+  const dpi = closestPrintDpi(spec.paper.dpi);
+  if (dpi !== spec.paper.dpi) changes.push(`DPI 已调整为最接近的 ${dpi} DPI 档位`);
+  return `内置界面${changes.join('，')}。`;
 }
 
 function sectionHeading(title: string, description: string): HTMLElement {
@@ -2179,8 +2515,15 @@ function numberField(
   return field(label, input);
 }
 
-function selectField(label: string, value: string, options: readonly (readonly [string, string])[], update: (value: string) => void): HTMLElement {
+function selectField(
+  label: string,
+  value: string,
+  options: readonly (readonly [string, string])[],
+  update: (value: string) => void,
+  control: Readonly<{ disabled?: boolean }> = {}
+): HTMLElement {
   const select = document.createElement('select');
+  select.disabled = control.disabled === true;
   for (const [optionValue, optionLabel] of options) {
     const option = document.createElement('option');
     option.value = optionValue;
@@ -2215,7 +2558,7 @@ function validationPanel(issues: readonly PrintValidationIssue[], warnings: read
   return panel;
 }
 
-function legendList(result: Readonly<PrintLegendResult>): HTMLElement {
+function legendList(result: Readonly<PrintLegendResult>, swatchRenderer: (element: HTMLElement, symbol: Readonly<PrintLegendSymbolSpec>) => void): HTMLElement {
   const wrapper = element('div', 'ol-print-legend-list');
   for (const group of result.groups.filter((item) => item.visible !== false)) {
     const section = element('section');
@@ -2223,7 +2566,7 @@ function legendList(result: Readonly<PrintLegendResult>): HTMLElement {
     for (const item of result.items.filter((candidate) => candidate.groupId === group.id && candidate.visible !== false)) {
       const row = element('p');
       const swatch = element('i');
-      applySymbolSwatch(swatch, item.symbol);
+      swatchRenderer(swatch, item.symbol);
       row.append(swatch, document.createTextNode(`${item.label}${item.count === undefined ? '' : ` · ${item.count}`}`));
       section.append(row);
     }
@@ -2369,6 +2712,28 @@ function draftPageSize(draft: Readonly<MutablePrintDraft>): readonly [number, nu
   return draft.orientation === 'landscape' ? [long, short] : [short, long];
 }
 
+function legendGraphicRequestKey(legend: Readonly<PrintLegendResult>, timeoutMs: number, pixelRatio: number): string | undefined {
+  const visibleGroups = new Set(legend.groups.filter((group) => group.visible !== false).map((group) => group.id));
+  const symbols = legend.items
+    .filter((item) => item.visible !== false && visibleGroups.has(item.groupId) && item.symbol.kind === 'structured')
+    .map((item) => JSON.stringify(item.symbol))
+    .sort();
+  if (symbols.length === 0) return undefined;
+  return JSON.stringify([timeoutMs, pixelRatio, symbols]);
+}
+
+function legendGraphicPixelRatio(): number {
+  const value = globalThis.devicePixelRatio;
+  return Number.isFinite(value) && value > 0 ? Math.min(4, value) : 1;
+}
+
+function legendGraphicFailureMessage(error: unknown): string {
+  if (error instanceof PrintError && error.code === 'resource-timeout') return '结构化图例小样生成超时，请检查图标资源后重试。';
+  if (error instanceof PrintError && error.code === 'cors-tainted-canvas') return '结构化图例图片受跨域限制，无法生成真实小样。';
+  if (error instanceof Error && /^legend-overflow:/u.test(error.message)) return '结构化图例样式超出小样预算，请调整手动符号。';
+  return '结构化图例真实小样生成失败，请检查图片资源或样式后重试。';
+}
+
 function symbolColor(symbol: PrintLegendItem['symbol']): string {
   const value = symbol as unknown as Record<string, unknown>;
   const fill = value.fill as { readonly color?: unknown } | undefined;
@@ -2377,7 +2742,12 @@ function symbolColor(symbol: PrintLegendItem['symbol']): string {
   return typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? color : '#1677ff';
 }
 
-function applySymbolSwatch(element: HTMLElement, symbol: Readonly<PrintLegendSymbolSpec>): void {
+function applySymbolSwatch(
+  element: HTMLElement,
+  symbol: Readonly<PrintLegendSymbolSpec>,
+  resolveLegendGraphic?: (symbol: Readonly<PrintLegendSymbolSpec>) => CanvasImageSource | undefined
+): void {
+  resetSymbolSwatch(element);
   element.classList.add('ol-print-symbol-swatch', `ol-print-symbol-swatch--${symbol.kind}`);
   if (symbol.kind === 'point') {
     element.style.background = symbol.fill?.color ?? 'transparent';
@@ -2399,7 +2769,85 @@ function applySymbolSwatch(element: HTMLElement, symbol: Readonly<PrintLegendSym
     element.style.borderStyle = symbol.stroke?.dashMm === undefined ? 'solid' : 'dashed';
     return;
   }
+  if (symbol.kind === 'structured') {
+    try {
+      const graphic = resolveLegendGraphic?.(symbol);
+      if (graphic !== undefined && drawLegendGraphicSwatch(element, graphic)) return;
+    } catch {
+      // 真实小样不可用时继续使用无资源依赖的样式摘要。
+    }
+    const pointSymbol = symbol.style.symbol;
+    if (pointSymbol?.type === 'icon') {
+      element.style.backgroundImage = `url("${pointSymbol.src.replace(/["\\]/g, '\\$&')}")`;
+      element.style.backgroundSize = 'contain';
+      element.style.backgroundPosition = 'center';
+      element.style.backgroundRepeat = 'no-repeat';
+      return;
+    }
+    const stroke = pointSymbol?.type === 'circle' ? pointSymbol.stroke : symbol.style.strokes?.at(-1);
+    const fill = pointSymbol?.type === 'circle' ? pointSymbol.fill : symbol.style.fill;
+    element.style.background = legendCssColor(fill?.type === 'solid' ? fill.color : fill?.backgroundColor) ?? 'transparent';
+    element.style.borderColor = legendCssColor(stroke?.color) ?? 'transparent';
+    element.style.borderWidth = stroke === undefined ? '0' : `${Math.max(1, stroke.width ?? 1)}px`;
+    if (fill?.type === 'pattern') {
+      const color = legendCssColor(fill.color) ?? '#1677ff';
+      element.style.backgroundImage = `repeating-linear-gradient(135deg, ${color} 0 1px, transparent 1px 4px)`;
+    }
+    if (symbol.shapeType === 'point') element.style.borderRadius = '50%';
+    return;
+  }
   element.style.backgroundImage = `url("${symbol.src.replace(/["\\]/g, '\\$&')}")`;
+}
+
+function resetSymbolSwatch(element: HTMLElement): void {
+  element.replaceChildren();
+  element.classList.remove('ol-print-symbol-swatch--raster', 'ol-print-symbol-swatch--graphic-pending', 'ol-print-symbol-swatch--graphic-error');
+  element.setAttribute('aria-label', '');
+  element.setAttribute('title', '');
+  element.style.background = '';
+  element.style.backgroundImage = '';
+  element.style.backgroundSize = '';
+  element.style.backgroundPosition = '';
+  element.style.backgroundRepeat = '';
+  element.style.borderColor = '';
+  element.style.borderWidth = '';
+  element.style.borderStyle = '';
+  element.style.borderRadius = '';
+}
+
+function drawLegendGraphicSwatch(element: HTMLElement, source: CanvasImageSource): boolean {
+  const canvas = document.createElement('canvas');
+  const dimensions = legendGraphicDimensions(source);
+  canvas.width = dimensions[0];
+  canvas.height = dimensions[1];
+  const context = canvas.getContext('2d');
+  if (context === null) return false;
+  try {
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  } catch {
+    canvas.width = 0;
+    canvas.height = 0;
+    return false;
+  }
+  canvas.setAttribute('aria-hidden', 'true');
+  element.classList.add('ol-print-symbol-swatch--raster');
+  element.append(canvas);
+  return true;
+}
+
+function legendGraphicDimensions(source: CanvasImageSource): readonly [number, number] {
+  const value = source as unknown as Readonly<{ width?: unknown; height?: unknown; naturalWidth?: unknown; naturalHeight?: unknown }>;
+  const sourceWidth = typeof value.width === 'number' && value.width > 0 ? value.width : value.naturalWidth;
+  const sourceHeight = typeof value.height === 'number' && value.height > 0 ? value.height : value.naturalHeight;
+  const width = typeof sourceWidth === 'number' && Number.isFinite(sourceWidth) ? Math.max(1, Math.min(512, Math.round(sourceWidth))) : 64;
+  const height = typeof sourceHeight === 'number' && Number.isFinite(sourceHeight) ? Math.max(1, Math.min(256, Math.round(sourceHeight))) : 32;
+  return [width, height];
+}
+
+function legendCssColor(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value) || (value.length !== 3 && value.length !== 4) || value.some((component) => typeof component !== 'number')) return undefined;
+  return value.length === 4 ? `rgba(${value[0]}, ${value[1]}, ${value[2]}, ${value[3]})` : `rgb(${value[0]}, ${value[1]}, ${value[2]})`;
 }
 
 function isCssColor(value: string): boolean {
@@ -2543,9 +2991,101 @@ function isPositiveFinite(value: number): boolean {
   return Number.isFinite(value) && value > 0;
 }
 
-function setIconStatus(element: HTMLElement, message: string, kind: 'pending' | 'success' | 'error'): void {
+function setIconStatus(
+  element: HTMLElement,
+  message: string,
+  kind: 'pending' | 'success' | 'error',
+  thumbnail?: Readonly<{ src: string; fileName: string }>
+): void {
   element.className = `ol-print-symbol-editor__status ol-print-symbol-editor__status--${kind}`;
-  element.textContent = message;
+  if (thumbnail === undefined) {
+    element.textContent = message;
+    return;
+  }
+  const image = document.createElement('img');
+  image.className = 'ol-print-symbol-editor__thumbnail';
+  image.src = thumbnail.src;
+  image.alt = `${thumbnail.fileName} 缩略图`;
+  const text = document.createElement('span');
+  text.textContent = message;
+  element.replaceChildren(image, text);
+}
+
+function isEmbeddedImageSource(source: string): boolean {
+  return /^data:image\//iu.test(source.trim());
+}
+
+function rasterizeLocalLegendIcon(
+  file: File,
+  options: Readonly<{ signal: AbortSignal; timeoutMs: number; maximumPixels: number }>
+): Promise<Readonly<RasterizedLocalIcon>> {
+  return new Promise((resolve, reject) => {
+    if (typeof globalThis.Image !== 'function' || typeof URL.createObjectURL !== 'function' || typeof URL.revokeObjectURL !== 'function') {
+      reject(new Error('当前浏览器无法读取本地图片。'));
+      return;
+    }
+    if (options.signal.aborted) {
+      reject(new PrintError('cancelled', 'Legend icon conversion was cancelled'));
+      return;
+    }
+    let objectUrl: string;
+    try {
+      objectUrl = URL.createObjectURL(file);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const image = new globalThis.Image();
+    let settled = false;
+    const release = (): void => {
+      image.onload = null;
+      image.onerror = null;
+      options.signal.removeEventListener('abort', abort);
+      globalThis.clearTimeout(timer);
+      if (typeof image.removeAttribute === 'function') image.removeAttribute('src');
+      else image.src = '';
+      URL.revokeObjectURL(objectUrl);
+    };
+    const finish = (value?: Readonly<RasterizedLocalIcon>, error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      release();
+      if (error !== undefined) reject(error);
+      else if (value !== undefined) resolve(value);
+      else reject(new Error('本地图片无法转换为静态 PNG。'));
+    };
+    const abort = (): void => finish(undefined, new PrintError('cancelled', 'Legend icon conversion was cancelled'));
+    const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 10_000;
+    const timer = globalThis.setTimeout(() => finish(undefined, new PrintError('resource-timeout', 'Legend icon conversion timed out')), timeoutMs);
+    options.signal.addEventListener('abort', abort, { once: true });
+    image.onload = () => {
+      let canvas: HTMLCanvasElement | undefined;
+      try {
+        const width = image.naturalWidth;
+        const height = image.naturalHeight;
+        if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new Error('图片没有有效的固有宽高。');
+        if (width * height > options.maximumPixels) throw new Error('图片解码尺寸不能超过 1600 万像素。');
+        canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        if (context === null) throw new Error('当前浏览器无法创建图片转换画布。');
+        context.drawImage(image, 0, 0, width, height);
+        const src = canvas.toDataURL('image/png');
+        if (!src.startsWith('data:image/png')) throw new Error('本地图片无法转换为静态 PNG。');
+        finish({ src, width, height });
+      } catch (error) {
+        finish(undefined, error instanceof Error ? error : new Error('本地图片无法转换为静态 PNG。'));
+      } finally {
+        if (canvas !== undefined) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      }
+    };
+    image.onerror = () => finish(undefined, new PrintError('resource-load-failed', 'Legend icon failed to decode'));
+    image.src = objectUrl;
+  });
 }
 
 function validateLegendImage(

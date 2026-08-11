@@ -3,13 +3,28 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useEarth } from '@vrsim/earth-engine-ol';
 import type { Earth, PrintArtifact, PrintCapabilities, PrintDialogHandle, PrintSession, PrintSpec } from '@vrsim/earth-engine-ol';
 import '@vrsim/earth-engine-ol/style.css';
+import CircleStyle from 'ol/style/Circle.js';
+import Fill from 'ol/style/Fill.js';
+import Stroke from 'ol/style/Stroke.js';
+import Style from 'ol/style/Style.js';
 import { createConfiguredLayer } from '../../config/mapSources';
+import {
+  createPrintElementExamples,
+  PRINT_AUTOMATIC_LEGEND_ITEM_COUNT,
+  PRINT_CATALOG_MODULE,
+  PRINT_NATIVE_MODULE,
+  PRINT_SPRITE_ICON_SOURCE,
+  PRINT_STRUCTURED_ELEMENT_COUNT
+} from '../../config/printElementExamples';
 
 const EARTH_ID = 'docs-services-print';
 const ELEMENT_LAYER_ID = 'print-demo-elements';
 const DEFAULT_DENOMINATOR = 100_000;
+const CATALOG_ZOOM = 8.6;
+const NATIVE_ZOOM = 10;
 
 type Scenario = 'view-fit' | 'box-fixed';
+type ContentScenario = 'structured-catalog' | 'native-boundary';
 
 const mapTarget = ref<HTMLDivElement | null>(null);
 const dialogTarget = ref<HTMLDivElement | null>(null);
@@ -18,6 +33,7 @@ const dialogRef = shallowRef<PrintDialogHandle | null>(null);
 const sessionRef = shallowRef<PrintSession | null>(null);
 const printCapabilities = shallowRef<Readonly<PrintCapabilities> | null>(null);
 const scenario = ref<Scenario>('view-fit');
+const contentScenario = ref<ContentScenario>('structured-catalog');
 const denominator = ref(DEFAULT_DENOMINATOR);
 const sessionStatus = ref('未创建');
 const validationSummary = ref('创建 Session 后显示');
@@ -29,12 +45,21 @@ const busy = ref(false);
 const manualLegendApplied = ref(false);
 const resolvedRange = ref(false);
 const legendReady = ref(false);
+const printCenter = shallowRef<readonly [number, number] | null>(null);
 
 let eventDisposers: Array<() => void> = [];
 
 const scenarioOptions = [
   { label: '视图范围 · fit', value: 'view-fit' },
   { label: '框选 · 固定比例尺', value: 'box-fixed' }
+];
+
+const contentScenarioOptions = [
+  {
+    label: `全部 ${PRINT_STRUCTURED_ELEMENT_COUNT} 个结构化 Element · 自动图例 ${PRINT_AUTOMATIC_LEGEND_ITEM_COUNT} 项`,
+    value: 'structured-catalog'
+  },
+  { label: 'nativeStyle 告警边界', value: 'native-boundary' }
 ];
 
 const uiUnavailableReason = computed(() => {
@@ -52,9 +77,9 @@ const artifactReady = computed(() => outputUrl.value !== null && outputName.valu
 
 const createLayout = (): PrintSpec['layout'] => ({
   classification: '内部资料',
-  title: '城市公共设施分布图',
-  subtitle: '打印能力集成样例',
-  date: '2026-07-23',
+  title: contentScenario.value === 'structured-catalog' ? '内置图形与样式总览' : 'nativeStyle 打印边界',
+  subtitle: contentScenario.value === 'structured-catalog' ? '21 种 ShapeType 与图片符号' : '动态样式需要显式确认',
+  date: '2026-07-27',
   issuer: '城市运行中心'
 });
 
@@ -66,7 +91,7 @@ const createCommonContent = (): NonNullable<PrintSpec['content']> => ({
 
 const createViewFitSpec = (): PrintSpec => ({
   range: { source: { mode: 'view' }, scale: { mode: 'fit' } },
-  paper: { size: 'A4', orientation: 'landscape', marginMm: 12, dpi: 150 },
+  paper: { size: 'A3', orientation: 'portrait', marginMm: 12, dpi: 150 },
   layout: createLayout(),
   legend: { mode: 'auto', showCounts: true },
   content: createCommonContent()
@@ -275,7 +300,7 @@ const openBrowserPrint = () =>
     const session = sessionRef.value;
     if (earth === null || session === null) throw new Error('请先创建 Session');
     if (!earth.print.capabilities.browserPrint) throw new Error(browserPrintUnavailableReason.value);
-    const result = await session.export({ format: 'browser-print', documentTitle: '城市公共设施分布图' });
+    const result = await session.export({ format: 'browser-print', documentTitle: createLayout().title });
     if (!('dialogOpened' in result)) throw new Error('浏览器打印返回了不匹配的结果');
     operationResult.value = result.dialogOpened
       ? '浏览器打印对话框已打开；这不代表打印完成，也不保证打印机采用 100% 比例'
@@ -308,59 +333,59 @@ const destroySession = () => {
 
 const addPrintElements = (earth: Earth) => {
   const layer = earth.layers.add({ kind: 'vector', id: ELEMENT_LAYER_ID, zIndex: 20, declutter: true });
-  const center = earth.view.toProjectedCoordinates([116.4074, 39.9042]);
-  const points = [
-    { id: 'print-hospital', label: '医院', offset: [-24_000, 11_000] as const, color: '#f56c6c' },
-    { id: 'print-school', label: '学校', offset: [18_000, 14_000] as const, color: '#409eff' },
-    { id: 'print-station', label: '交通站点', offset: [8_000, -17_000] as const, color: '#67c23a' }
-  ];
-  for (const point of points) {
+  const projected = earth.view.toProjectedCoordinates([116.4074, 39.9042]);
+  const center: [number, number] = [projected[0]!, projected[1]!];
+  printCenter.value = center;
+  for (const example of createPrintElementExamples(center)) {
     earth.elements.add({
-      id: point.id,
-      module: 'print-demo',
+      id: example.id,
+      module: PRINT_CATALOG_MODULE,
       layerId: layer.id,
-      geometry: { type: 'point', controlPoints: [[center[0] + point.offset[0], center[1] + point.offset[1]]] },
-      style: {
-        symbol: { type: 'circle', radius: 5, fill: { type: 'solid', color: point.color }, stroke: { color: '#ffffff', width: 2 } },
-        text: {
-          text: point.label,
-          offsetY: 18,
-          fill: { type: 'solid', color: '#17233d' },
-          stroke: { color: '#ffffff', width: 3 },
-          backgroundFill: { type: 'solid', color: 'rgba(255, 255, 255, 0.88)' },
-          padding: [4, 6, 4, 6]
-        }
-      },
-      data: { category: point.label }
+      geometry: example.geometry,
+      style: example.style,
+      data: { category: example.label, shapeType: example.shapeType, role: example.role }
     });
   }
-  earth.elements.add({
-    id: 'print-priority-zone',
-    module: 'print-demo',
-    layerId: layer.id,
-    geometry: {
-      type: 'polygon',
-      controlPoints: [
-        [center[0] - 17_000, center[1] - 7_000],
-        [center[0] - 4_000, center[1] - 5_000],
-        [center[0] - 6_000, center[1] + 6_000],
-        [center[0] - 19_000, center[1] + 4_000]
-      ]
-    },
-    style: {
-      fill: { type: 'pattern', pattern: 'diagonal', color: '#e6a23c', backgroundColor: 'rgba(230, 162, 60, 0.18)', size: 14, lineWidth: 2 },
-      strokes: [{ color: '#b45309', width: 3 }],
-      text: {
-        text: '重点区域',
-        fill: { type: 'solid', color: '#7c2d12' },
-        stroke: { color: '#ffffff', width: 3 },
-        backgroundFill: { type: 'solid', color: 'rgba(255, 255, 255, 0.86)' },
-        padding: [4, 6, 4, 6]
-      }
-    },
-    data: { category: '重点区域' }
+
+  const nativeStyle = new Style({
+    image: new CircleStyle({
+      radius: 12,
+      fill: new Fill({ color: '#f97316' }),
+      stroke: new Stroke({ color: '#ffffff', width: 3 })
+    })
   });
-  earth.view.flyTo(center, 10);
+  earth.elements.add({
+    id: 'print-native-style-boundary',
+    module: PRINT_NATIVE_MODULE,
+    layerId: layer.id,
+    geometry: { type: 'point', controlPoints: [center] },
+    style: { nativeStyle },
+    data: { category: 'nativeStyle 动态边界' }
+  });
+  earth.elements.hide({ module: PRINT_NATIVE_MODULE });
+  earth.view.flyTo(center, CATALOG_ZOOM);
+};
+
+const switchContentScenario = () => {
+  const earth = earthRef.value;
+  const center = printCenter.value;
+  if (earth === null || center === null) return;
+  destroyPrintState();
+  releaseOutputUrl();
+  if (contentScenario.value === 'structured-catalog') {
+    earth.elements.hide({ module: PRINT_NATIVE_MODULE });
+    earth.elements.show({ module: PRINT_CATALOG_MODULE });
+    earth.view.flyTo(center, CATALOG_ZOOM);
+  } else {
+    earth.elements.hide({ module: PRINT_CATALOG_MODULE });
+    earth.elements.show({ module: PRINT_NATIVE_MODULE });
+    earth.view.flyTo(center, NATIVE_ZOOM);
+  }
+  earth.map.renderSync();
+  operationResult.value =
+    contentScenario.value === 'structured-catalog'
+      ? `已切换到全部 ${PRINT_STRUCTURED_ELEMENT_COUNT} 个结构化 Element；自动图例预计 ${PRINT_AUTOMATIC_LEGEND_ITEM_COUNT} 项（Callout 不入图例），请重新创建 PrintSession`
+      : '已切换到 nativeStyle 告警边界；请重新创建 PrintSession';
 };
 
 onMounted(() => {
@@ -401,6 +426,12 @@ onBeforeUnmount(() => {
 
     <div class="example-demo__control-panel print-demo__controls">
       <div class="example-demo__control-grid">
+        <label class="example-demo__field">
+          <span>打印内容场景</span>
+          <el-select v-model="contentScenario" :disabled="busy" aria-label="打印内容场景" @change="switchContentScenario">
+            <el-option v-for="item in contentScenarioOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </label>
         <label class="example-demo__field">
           <span>无界面调用场景</span>
           <el-segmented v-model="scenario" :options="scenarioOptions" :disabled="busy" aria-label="选择打印范围和比例尺场景" />
@@ -459,7 +490,7 @@ onBeforeUnmount(() => {
 
     <div class="print-demo__workspace">
       <section class="print-demo__map-panel" aria-label="打印范围地图">
-        <header><strong>活动地图</strong><span>box 模式请在此完成框选</span></header>
+        <header><strong>活动地图</strong><span>默认展示全部 ShapeType 与两个图片 Point；box 模式请在此完成框选</span></header>
         <div ref="mapTarget" class="example-stage print-demo__map"></div>
       </section>
 
@@ -469,18 +500,26 @@ onBeforeUnmount(() => {
           <div class="print-demo__paper-sheet">
             <div class="print-demo__header">
               <span>内部资料</span>
-              <span class="print-demo__metadata"><span>日期：2026-07-23</span><span>签发人：城市运行中心</span></span>
+              <span class="print-demo__metadata"><span>日期：2026-07-27</span><span>签发人：城市运行中心</span></span>
             </div>
-            <div class="print-demo__titles"><strong>城市公共设施分布图</strong><span>打印能力集成样例</span></div>
+            <div class="print-demo__titles">
+              <strong>{{ contentScenario === 'structured-catalog' ? '内置图形与样式总览' : 'nativeStyle 打印边界' }}</strong>
+              <span>{{ contentScenario === 'structured-catalog' ? '21 种 ShapeType 与图片符号' : '动态样式需要显式确认' }}</span>
+            </div>
             <div class="print-demo__paper-map">
               <div class="print-demo__legend">
-                <strong>图例</strong><span><i class="print-demo__dot print-demo__dot--red"></i>医院</span
-                ><span><i class="print-demo__dot print-demo__dot--blue"></i>学校</span
-                ><span><i class="print-demo__dot print-demo__dot--green"></i>交通站点</span
-                ><span><i class="print-demo__area"></i>重点区域（动态样式告警）</span>
+                <strong>图例</strong>
+                <template v-if="contentScenario === 'structured-catalog'">
+                  <span><i class="print-demo__dot print-demo__dot--blue"></i>21 种 ShapeType 全部可见</span>
+                  <span><img class="print-demo__legend-icon" :src="PRINT_SPRITE_ICON_SOURCE" alt="" />两个自包含图片 Point</span>
+                  <span><i class="print-demo__area"></i>纯色与五种 PatternFill</span>
+                  <span><i class="print-demo__linework"></i>多描边、Decoration 与 Linework</span>
+                  <span>自动图例 {{ PRINT_AUTOMATIC_LEGEND_ITEM_COUNT }} 项（Callout 不入图例）</span>
+                </template>
+                <span v-else><i class="print-demo__linework"></i>动态样式（无法自动解析）</span>
               </div>
             </div>
-            <div class="print-demo__footer"><span class="print-demo__scale">0 ━━━ 10 km · 1∶100,000</span><span class="print-demo__north">N ↑</span></div>
+            <div class="print-demo__footer"><span class="print-demo__scale">0 ━━━ 50 km · 1∶500,000</span><span class="print-demo__north">N ↑</span></div>
           </div>
         </div>
       </section>
@@ -601,8 +640,8 @@ onBeforeUnmount(() => {
 .print-demo__paper-sheet {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
-  width: min(100%, 410px);
-  aspect-ratio: 1.42;
+  width: min(100%, 300px);
+  aspect-ratio: 297 / 420;
   padding: 11px;
   color: var(--print-proof-ink);
   border: 1px solid var(--doc-border);
@@ -681,16 +720,8 @@ onBeforeUnmount(() => {
   border-radius: 50%;
 }
 
-.print-demo__dot--red {
-  background: #f56c6c;
-}
-
 .print-demo__dot--blue {
   background: #409eff;
-}
-
-.print-demo__dot--green {
-  background: #67c23a;
 }
 
 .print-demo__area {
@@ -698,6 +729,20 @@ onBeforeUnmount(() => {
   height: 7px;
   border: 1px solid #b45309;
   background: repeating-linear-gradient(135deg, rgb(230 162 60 / 22%) 0 2px, #e6a23c 2px 3px);
+}
+
+.print-demo__legend-icon {
+  width: 11px;
+  height: 8px;
+  object-fit: cover;
+  object-position: right center;
+}
+
+.print-demo__linework {
+  width: 12px;
+  height: 7px;
+  border-top: 2px dashed #7c3aed;
+  border-bottom: 1px solid #f59e0b;
 }
 
 .print-demo__scale,

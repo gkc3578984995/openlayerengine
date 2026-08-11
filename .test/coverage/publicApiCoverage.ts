@@ -72,6 +72,7 @@ const typeGroups = {
     'PrintFacade',
     'PrintFootprint',
     'PrintIconLegendSymbol',
+    'PrintStructuredLegendSymbol',
     'PrintLayoutSpec',
     'PrintLegendFillSpec',
     'PrintLegendGroup',
@@ -361,7 +362,8 @@ const memberCoverage: CoverageItem[] = [
   ...members('earth', 'PrintLineLegendSymbol', ['kind', 'stroke'], '编译'),
   ...members('earth', 'PrintPolygonLegendSymbol', ['kind', 'fill', 'stroke'], '编译'),
   ...members('earth', 'PrintIconLegendSymbol', ['kind', 'src', 'size', 'anchor', 'crossOrigin'], '编译'),
-  ...members('earth', 'PrintLegendSymbolSpec', ['kind', 'radiusMm', 'fill', 'stroke', 'src', 'size', 'anchor', 'crossOrigin'], '编译'),
+  ...members('earth', 'PrintStructuredLegendSymbol', ['kind', 'shapeType', 'style'], '编译'),
+  ...members('earth', 'PrintLegendSymbolSpec', ['kind', 'radiusMm', 'fill', 'stroke', 'src', 'size', 'anchor', 'crossOrigin', 'shapeType', 'style'], '编译'),
   ...members('earth', 'PrintLegendGroup', ['id', 'title', 'visible', 'order'], '编译'),
   ...members('earth', 'PrintLegendItem', ['id', 'groupId', 'label', 'symbol', 'visible', 'order', 'count', 'sourceKey'], '编译'),
   ...members(

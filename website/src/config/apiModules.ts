@@ -336,6 +336,7 @@ export const apiModules: readonly ApiModuleDefinition[] = [
       'PrintLineLegendSymbol',
       'PrintPolygonLegendSymbol',
       'PrintIconLegendSymbol',
+      'PrintStructuredLegendSymbol',
       'PrintLegendLayoutSpec',
       'PrintValidationReport',
       'PrintValidationIssue',

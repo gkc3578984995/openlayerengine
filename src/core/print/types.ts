@@ -1,4 +1,6 @@
 import type { Coordinate } from '../common/types.js';
+import type { ShapeType } from '../shape/types.js';
+import type { StyleSpec } from '../style/types.js';
 
 /** 当前 View 投影中的轴对齐范围。 */
 export type PrintExtent = readonly [minX: number, minY: number, maxX: number, maxY: number];
@@ -175,8 +177,19 @@ export interface PrintIconLegendSymbol {
   readonly crossOrigin?: 'anonymous' | 'use-credentials';
 }
 
+/** 由内置 Shape 与结构化样式共同绘制的图例符号。 */
+export interface PrintStructuredLegendSymbol {
+  /** 标识结构化 Element 图例符号。 */
+  readonly kind: 'structured';
+  /** 决定图例使用哪一种内置 Shape 样例。 */
+  readonly shapeType: ShapeType;
+  /** 使用结构化样式真源重新绘制图例，不从 OpenLayers Style 反向恢复。 */
+  readonly style: StyleSpec;
+}
+
 /** 打印域支持的结构化图例符号。 */
-export type PrintLegendSymbolSpec = PrintPointLegendSymbol | PrintLineLegendSymbol | PrintPolygonLegendSymbol | PrintIconLegendSymbol;
+export type PrintLegendSymbolSpec =
+  PrintPointLegendSymbol | PrintLineLegendSymbol | PrintPolygonLegendSymbol | PrintIconLegendSymbol | PrintStructuredLegendSymbol;
 
 /** 一个可显隐和排序的图例分组。 */
 export interface PrintLegendGroup {

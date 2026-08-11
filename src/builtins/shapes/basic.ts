@@ -19,6 +19,7 @@ import {
   requireSeparated
 } from './definition.js';
 import { calloutDefinition } from './callout.js';
+import { builtinShapeLegendProfile } from './legend.js';
 
 const pointDefinition = createControlPointDefinition({
   type: 'point',
@@ -195,6 +196,7 @@ function moveCircleControlPoint(state: ShapeState<'circle'>, index: number, coor
 const circleDefinition = Object.freeze<ShapeDefinition<ShapeState<'circle'>>>({
   type: 'circle',
   capabilities: nonRotatingEditableCapabilities,
+  legend: builtinShapeLegendProfile('circle'),
   animation: Object.freeze({
     radialFrame: (viewState: Readonly<ShapeState<'circle'>>) => ({
       center: cloneCoordinate(viewState.center),

@@ -59,6 +59,7 @@ const auditedOwners = [
   'PrintLineLegendSymbol',
   'PrintPolygonLegendSymbol',
   'PrintIconLegendSymbol',
+  'PrintStructuredLegendSymbol',
   'PrintLegendSymbolSpec',
   'PrintLegendGroup',
   'PrintLegendItem',

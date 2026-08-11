@@ -126,6 +126,7 @@ export type {
   PrintResourceSpec,
   PrintScaleSpec,
   PrintSpec,
+  PrintStructuredLegendSymbol,
   PrintValidationIssue,
   PrintValidationReport,
   PrintWarning

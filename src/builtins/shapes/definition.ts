@@ -16,6 +16,7 @@ import type {
 import { registerShapeFreehandAccumulator } from '../../core/shape/freehandAccumulator.js';
 import { createImmutableSet } from '../../core/shape/immutableSet.js';
 import { registerTrustedShapeMover, registerTrustedShapeRenderer } from '../../core/shape/trustedRender.js';
+import { builtinShapeLegendProfile } from './legend.js';
 
 export function immutableSet<T>(values: Iterable<T>): ReadonlySet<T> {
   return createImmutableSet(values);
@@ -507,6 +508,7 @@ export function createControlPointDefinition<T extends Exclude<ShapeType, 'circl
   const definition: ShapeDefinition<ShapeState<T>> = {
     type: options.type,
     capabilities,
+    legend: builtinShapeLegendProfile(options.type),
     controlPointPolicy: Object.freeze({
       previewMin: options.previewMin,
       completeMin: options.completeMin,

@@ -143,6 +143,31 @@ export type RenderGeometryState =
 /** ShapeDefinition 为最终路径几何声明的轮廓语义。 */
 export type ShapePathContourKind = 'open' | 'closed';
 
+/** 内置 Shape 的稳定路径轮廓语义；打印等 Core 流程据此复用 Element 的兼容性校验。 @internal */
+export const shapePathContours = Object.freeze({
+  point: undefined,
+  polyline: 'open',
+  polygon: 'closed',
+  circle: undefined,
+  ellipse: 'closed',
+  callout: undefined,
+  'attack-arrow': 'closed',
+  'tailed-attack-arrow': 'closed',
+  'fine-arrow': 'closed',
+  'tailed-squad-combat-arrow': 'closed',
+  'assault-direction-arrow': 'closed',
+  'double-arrow': 'closed',
+  rectangle: 'closed',
+  triangle: 'closed',
+  'equilateral-triangle': 'closed',
+  'assemble-polygon': 'closed',
+  'closed-curve-polygon': 'closed',
+  sector: 'closed',
+  'lune-polygon': 'closed',
+  'lune-polyline': 'open',
+  'curve-polyline': 'open'
+} as const satisfies Record<ShapeType, ShapePathContourKind | undefined>);
+
 /** 路径或面箭头的揭示方向。 */
 export type ShapeAnimationDirection = 'forward' | 'reverse';
 
@@ -380,6 +405,14 @@ export interface ShapeFreehandPolicy<S extends ShapeState = ShapeState> {
   normalizeSamples(samples: readonly Coordinate[], phase: FreehandPhase): S | undefined;
 }
 
+/** Shape 在图例等非业务场景中使用的稳定名称与规范状态。 */
+export interface ShapeLegendProfile<S extends ShapeState = ShapeState> {
+  /** 面向用户显示的内置图形名称。 */
+  readonly label: string;
+  /** 创建一个不与 Store 或活动 Feature 共享可变数据的完整状态。 */
+  createSampleState(): S;
+}
+
 /**
  * ShapeDefinition 统一声明图形的绘制、编辑、变换和渲染规则。
  *
@@ -400,6 +433,8 @@ export interface ShapeDefinition<S extends ShapeState = ShapeState> {
   readonly freehand?: ShapeFreehandPolicy<S>;
   /** 提供动画揭示或径向语义；provider 的存在即为对应能力声明。 */
   readonly animation?: ShapeAnimationProfile<S>;
+  /** 提供规范图例小样；内置 Shape 必须声明，自定义测试定义可以省略。 */
+  readonly legend?: ShapeLegendProfile<S>;
   /** 最终 RenderGeometry 可被路径样式提取时声明其开放或闭合语义。 */
   readonly pathContour?: ShapePathContourKind;
   /**

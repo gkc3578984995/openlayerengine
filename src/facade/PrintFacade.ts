@@ -1,7 +1,8 @@
 import { BrowserPrintAdapter } from '../adapters/dom/BrowserPrintAdapter.js';
 import { PrintDialogAdapter } from '../adapters/dom/PrintDialogAdapter.js';
 import { PrintPageRenderer, type PrintCanvasLike, type PrintLegendImageResources, type PrintPageLegendResult } from '../adapters/dom/PrintPageRenderer.js';
-import { PrintBoxSelectionAdapter, type PrintBoxSelectionResult } from '../adapters/openlayers/PrintBoxSelectionAdapter.js';
+import { PrintBoxSelectionAdapter } from '../adapters/openlayers/PrintBoxSelectionAdapter.js';
+import { PrintLegendGraphicRenderer, type PrintStructuredLegendGraphicResources } from '../adapters/openlayers/PrintLegendGraphicRenderer.js';
 import { PrintMapRenderer, type PrintMapSnapshot } from '../adapters/openlayers/PrintMapRenderer.js';
 import { PrintViewAdapter, type OpenLayersPrintViewSnapshot } from '../adapters/openlayers/PrintViewAdapter.js';
 import type { Coordinate } from '../core/common/types.js';
@@ -56,6 +57,7 @@ export interface PrintFacadeDependencies {
   readonly pageRenderer: PrintPageRenderer;
   readonly browserPrint: BrowserPrintAdapter;
   readonly legendBuilder: PrintLegendBuilder;
+  readonly legendGraphicRenderer?: PrintLegendGraphicRenderer;
   readonly snapshot?: PrintSnapshotService<PrintMapSnapshot, PrintPrintableLayerFactory>;
   readonly limits?: Partial<PrintCapabilityLimits>;
   readonly errorReporter?: ErrorReporter;
@@ -111,6 +113,7 @@ export class PrintFacadeImpl implements PrintFacade {
       pageRenderer: this.#dependencies.pageRenderer,
       browserPrint: this.#dependencies.browserPrint,
       legendBuilder: this.#dependencies.legendBuilder,
+      ...(this.#dependencies.legendGraphicRenderer === undefined ? {} : { legendGraphicRenderer: this.#dependencies.legendGraphicRenderer }),
       ...(this.#dependencies.snapshot === undefined ? {} : { snapshot: this.#dependencies.snapshot }),
       limits: this.#limits,
       errorReporter: this.#dependencies.errorReporter ?? defaultErrorReporter,
@@ -145,6 +148,7 @@ export class PrintFacadeImpl implements PrintFacade {
         session,
         target,
         capabilities: this.capabilities,
+        ...(this.#dependencies.legendGraphicRenderer === undefined ? {} : { legendGraphicRenderer: this.#dependencies.legendGraphicRenderer }),
         embedded: options.target !== undefined,
         onDestroy: () => {
           if (dialog !== undefined) this.#dialogs.delete(dialog);
@@ -169,6 +173,7 @@ export class PrintFacadeImpl implements PrintFacade {
     this.#active = undefined;
     this.#dependencies.snapshot?.destroy();
     this.#dependencies.legendBuilder.destroy?.();
+    this.#dependencies.legendGraphicRenderer?.destroy();
     this.#dependencies.boxSelection.destroy();
     this.#dependencies.mapRenderer.destroy();
     this.#dependencies.view.destroy();
@@ -188,6 +193,7 @@ interface PrintSessionDependencies {
   readonly pageRenderer: PrintPageRenderer;
   readonly browserPrint: BrowserPrintAdapter;
   readonly legendBuilder: PrintLegendBuilder;
+  readonly legendGraphicRenderer?: PrintLegendGraphicRenderer;
   readonly snapshot?: PrintSnapshotService<PrintMapSnapshot, PrintPrintableLayerFactory>;
   readonly limits: Readonly<PrintCapabilityLimits>;
   readonly errorReporter: ErrorReporter;
@@ -195,14 +201,6 @@ interface PrintSessionDependencies {
   readonly pdfEncoder?: PrintPdfEncoder;
   readonly printableLayerFactory?: PrintPrintableLayerFactory;
   readonly onTerminal: () => void;
-}
-
-interface PreviewProductionContext {
-  readonly plan: Readonly<PrintPlan>;
-  readonly spec: Readonly<NormalizedPrintSpec>;
-  readonly northDirection: number | undefined;
-  readonly validation: Readonly<PrintValidationReport>;
-  readonly transient: boolean;
 }
 
 class PrintSessionImpl implements PrintSession {
@@ -235,6 +233,7 @@ class PrintSessionImpl implements PrintSession {
   #terminalNotified = false;
   #selectionGeneration = 0;
   #selectionController: AbortController | undefined;
+  #selectionProjectionCode: string | undefined;
 
   constructor(dependencies: PrintSessionDependencies) {
     this.#dependencies = dependencies;
@@ -388,6 +387,7 @@ class PrintSessionImpl implements PrintSession {
     const generation = ++this.#selectionGeneration;
     const startedRevision = this.#revision;
     this.#selectionController = controller;
+    this.#selectionProjectionCode = viewSnapshot.projectionCode;
     this.#preview = undefined;
     this.#previewQuality = undefined;
     this.#finalPreview = undefined;
@@ -400,7 +400,6 @@ class PrintSessionImpl implements PrintSession {
       const result = await this.#dependencies.boxSelection.select({
         aspectRatio: frame.width / frame.height,
         ...(fixedSizeCssPixels === undefined ? {} : { fixedSizeCssPixels }),
-        onChange: (draft) => this.#queueSelectionDraft(draft, generation, startedRevision, spec),
         policy: this.#dependencies.interactionPolicy,
         signal: controller.signal
       });
@@ -440,7 +439,6 @@ class PrintSessionImpl implements PrintSession {
       if (!this.#isCurrentRevision(nextRevision)) throw cancelledError();
       this.#emit('rangechange', { type: 'rangechange', range: planning.plan.range, revision: this.#revision });
       if (!this.#isCurrentRevision(nextRevision)) throw cancelledError();
-      this.#queueCommittedSelectionPreview(nextRevision);
       return planning.plan.range;
     } catch (error) {
       if (
@@ -467,7 +465,10 @@ class PrintSessionImpl implements PrintSession {
       if (!this.#isCurrentRevision(startedRevision)) throw cancelledError();
       return this.#fail(error);
     } finally {
-      if (this.#selectionController === controller) this.#selectionController = undefined;
+      if (this.#selectionController === controller) {
+        this.#selectionController = undefined;
+        this.#selectionProjectionCode = undefined;
+      }
     }
   }
 
@@ -644,20 +645,20 @@ class PrintSessionImpl implements PrintSession {
   async #producePreview(
     quality: 'draft' | 'final',
     operation: Readonly<{ generation: number; controller: AbortController }>,
-    publish: boolean,
-    context?: Readonly<PreviewProductionContext>
+    publish: boolean
   ): Promise<PrintPreviewResult> {
-    const plan = context?.plan ?? this.#plan;
-    const spec = context?.spec ?? this.#spec;
+    const plan = this.#plan;
+    const spec = this.#spec;
     if (plan === undefined || spec === undefined) throw new CapabilityError('请先确定打印范围，再生成预览。');
-    const baseValidation = context?.validation ?? this.#baseValidation;
-    const eligibility = mergeValidation(baseValidation, context?.transient === true ? [] : (this.#legend?.warnings ?? []));
+    const baseValidation = this.#baseValidation;
+    const eligibility = mergeValidation(baseValidation, this.#legend?.warnings ?? []);
     if (!eligibility.canPreview) throw new CapabilityError('请先处理所有阻止打印的问题，再生成预览。');
     const timeoutMs = spec.resources?.timeoutMs ?? this.#dependencies.limits.defaultResourceTimeoutMs;
     const deadline = createResourceDeadline(timeoutMs, operation.controller.signal);
     let frozen: Readonly<PrintFrozenSnapshot<PrintMapSnapshot>> | undefined;
     let mapBitmap: Awaited<ReturnType<PrintMapRenderer['render']>> | undefined;
     let legendImages: PrintLegendImageResources | undefined;
+    let legendGraphics: PrintStructuredLegendGraphicResources | undefined;
     let pageCanvas: PrintCanvasLike | undefined;
     let resourceSubject = 'map';
     try {
@@ -688,6 +689,14 @@ class PrintSessionImpl implements PrintSession {
           timeoutMs: deadline.remainingMs()
         });
       }
+      if (this.#dependencies.legendGraphicRenderer !== undefined) {
+        resourceSubject = 'legend';
+        legendGraphics = await this.#dependencies.legendGraphicRenderer.prepare(legend, {
+          signal: deadline.signal,
+          timeoutMs: deadline.remainingMs(),
+          pixelRatio: quality === 'final' ? plan.dpi / 96 : 1
+        });
+      }
       resourceSubject = 'map';
       mapBitmap =
         frozen === undefined
@@ -710,11 +719,16 @@ class PrintSessionImpl implements PrintSession {
         legend: legend as unknown as PrintPageLegendResult,
         ...(spec.legend.mode === 'manual' && spec.legend.layout !== undefined ? { legendLayout: spec.legend.layout } : {}),
         mapBitmap: mapBitmap.canvas,
-        trueNorthAngleRadians: context?.northDirection ?? this.#northDirection ?? 0,
+        trueNorthAngleRadians: this.#northDirection ?? 0,
         quality,
-        ...(legendImages === undefined ? {} : { resolveLegendImage: legendImages.resolve })
+        ...(legendImages === undefined && legendGraphics === undefined
+          ? {}
+          : { resolveLegendImage: (symbol) => legendGraphics?.resolve(symbol) ?? legendImages?.resolve(symbol) })
       });
-      const blob = await canvasToPng(pageCanvas, deadline.signal, legendImages?.resourceDescriptors ?? []);
+      const blob = await canvasToPng(pageCanvas, deadline.signal, [
+        ...(legendImages?.resourceDescriptors ?? []),
+        ...(legendGraphics?.resourceDescriptors ?? [])
+      ]);
       this.#assertOperation(operation);
       deadline.assertActive();
       const result = Object.freeze<PrintPreviewResult>({
@@ -728,18 +742,14 @@ class PrintSessionImpl implements PrintSession {
       if (publish) {
         this.#preview = result;
         this.#previewQuality = quality;
-        if (context?.transient !== true) {
-          this.#legend = legend;
-          this.#validation = successfulValidation;
-        }
-        if (quality === 'final' && context?.transient !== true) {
+        this.#legend = legend;
+        this.#validation = successfulValidation;
+        if (quality === 'final') {
           this.#finalPreview = result;
           this.#finalPresentationRevision = frozen?.map.animationRevision ?? this.#expectedPresentationRevision();
         }
-        if (context?.transient !== true) {
-          this.#emit('validationchange', { type: 'validationchange', validation: this.#validation, revision: this.#revision });
-          this.#assertPreviewOperation(operation, plan.revision);
-        }
+        this.#emit('validationchange', { type: 'validationchange', validation: this.#validation, revision: this.#revision });
+        this.#assertPreviewOperation(operation, plan.revision);
         this.#emit('previewchange', { type: 'previewchange', result, revision: this.#revision });
         this.#assertPreviewOperation(operation, plan.revision);
       }
@@ -747,11 +757,11 @@ class PrintSessionImpl implements PrintSession {
     } catch (error) {
       const failure = deadline.remap(error);
       const issue = validationIssueFromRenderError(failure);
-      if (context?.transient !== true && issue !== undefined && !isCancelled(failure)) {
+      if (issue !== undefined && !isCancelled(failure)) {
         this.#publishRuntimeIssue(issue.code, issue.message, issue.subject);
         this.#assertPreviewOperation(operation, plan.revision);
       }
-      if (context?.transient !== true && failure instanceof PrintError && (failure.code === 'resource-timeout' || failure.code === 'resource-load-failed')) {
+      if (failure instanceof PrintError && (failure.code === 'resource-timeout' || failure.code === 'resource-load-failed')) {
         this.#publishRuntimeIssue('resource-not-ready', failure.message, resourceSubject);
         this.#assertPreviewOperation(operation, plan.revision);
       }
@@ -761,6 +771,7 @@ class PrintSessionImpl implements PrintSession {
       const release = (this.#dependencies.pageRenderer as PrintPageRenderer & { release?: PrintPageRenderer['release'] }).release;
       if (pageCanvas !== undefined && typeof release === 'function') release.call(this.#dependencies.pageRenderer, pageCanvas);
       legendImages?.destroy();
+      legendGraphics?.destroy();
       mapBitmap?.destroy();
       frozen?.destroy();
     }
@@ -868,6 +879,25 @@ class PrintSessionImpl implements PrintSession {
   }
 
   #onViewChanged(): void {
+    if (
+      this.#selectionController?.signal.aborted === false &&
+      this.#spec?.range.source.mode === 'box' &&
+      this.#spec.range.scale.mode === 'fit' &&
+      this.#selectionProjectionCode !== undefined
+    ) {
+      try {
+        if (this.#dependencies.view.snapshot().projectionCode === this.#selectionProjectionCode) {
+          this.#abortOperation();
+          this.#preview = undefined;
+          this.#previewQuality = undefined;
+          this.#finalPreview = undefined;
+          this.#finalPresentationRevision = undefined;
+          return;
+        }
+      } catch {
+        // View 暂时不可解析或投影已改变时仍进入统一失效流程并结束框选。
+      }
+    }
     if (this.#spec?.range.source.mode === 'box' && this.#boxRange !== undefined) {
       try {
         if (this.#dependencies.view.snapshot().projectionCode === this.#boxProjectionCode) return;
@@ -886,6 +916,14 @@ class PrintSessionImpl implements PrintSession {
   }
 
   #onContentChanged(): void {
+    if (this.#selectionController?.signal.aborted === false && this.#spec?.range.source.mode === 'box' && this.#spec.range.scale.mode === 'fit') {
+      this.#abortOperation();
+      this.#preview = undefined;
+      this.#previewQuality = undefined;
+      this.#finalPreview = undefined;
+      this.#finalPresentationRevision = undefined;
+      return;
+    }
     this.#queueExternalInvalidation('content');
   }
 
@@ -949,62 +987,8 @@ class PrintSessionImpl implements PrintSession {
   #abortSelection(): void {
     this.#selectionController?.abort();
     this.#selectionController = undefined;
+    this.#selectionProjectionCode = undefined;
     this.#selectionGeneration += 1;
-  }
-
-  #queueSelectionDraft(result: Readonly<PrintBoxSelectionResult>, generation: number, startedRevision: number, spec: Readonly<NormalizedPrintSpec>): void {
-    if (
-      generation !== this.#selectionGeneration ||
-      startedRevision !== this.#revision ||
-      this.#selectionController?.signal.aborted !== false ||
-      this.#spec !== spec ||
-      this.#status === 'cancelled' ||
-      this.#status === 'destroyed'
-    ) {
-      return;
-    }
-    const boxRange = Object.freeze({ center: result.center, footprint: result.footprint, rotation: result.rotation });
-    let planning: {
-      readonly plan: Readonly<PrintPlan> | undefined;
-      readonly validation: Readonly<PrintValidationReport>;
-      readonly northDirection: number | undefined;
-    };
-    try {
-      planning = this.#planFor(spec, this.#revision, boxRange);
-    } catch {
-      return;
-    }
-    if (planning.plan === undefined) return;
-    const operation = this.#beginOperation('selecting');
-    const context: PreviewProductionContext = Object.freeze({
-      plan: planning.plan,
-      spec,
-      northDirection: planning.northDirection,
-      validation: planning.validation,
-      transient: true
-    });
-    void this.#producePreview('draft', operation, true, context).then(
-      () => this.#completeOperation(operation),
-      () => this.#completeOperation(operation)
-    );
-  }
-
-  #queueCommittedSelectionPreview(revision: number): void {
-    queueMicrotask(() => {
-      if (!this.#isCurrentRevision(revision) || this.#plan === undefined || this.#spec === undefined) return;
-      let operation: Readonly<{ generation: number; controller: AbortController }>;
-      try {
-        operation = this.#beginOperation('ready');
-      } catch {
-        return;
-      }
-      void this.#producePreview('draft', operation, true).then(
-        () => this.#completeOperation(operation),
-        () => {
-          this.#settleFailedOperation(operation);
-        }
-      );
-    });
   }
 
   #cachedFinalPreview(): Readonly<PrintPreviewResult> | undefined {
