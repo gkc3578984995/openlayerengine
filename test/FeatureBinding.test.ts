@@ -12,6 +12,7 @@ import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
 import { StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import { basicShapeDefinitions } from '../src/builtins/shapes/basic.js';
+import { lineStyles } from '../src/builtins/styles/lineStyles.js';
 import { ElementStore } from '../src/core/element/ElementStore.js';
 import type { ElementState } from '../src/core/element/types.js';
 import { CapabilityError, ObjectDisposedError } from '../src/core/errors.js';
@@ -267,6 +268,53 @@ describe('FeatureBinding', () => {
     presentation.beginMotion();
     presentation.endMotion();
     expect(project).not.toHaveBeenCalled();
+  });
+
+  it('keeps Callout Linework paint on the business layer and routes both text branches to the companion layer', () => {
+    const presentation = presentationHarness();
+    const source = callout('linework-callout');
+    const border = lineStyles.polygon({
+      color: '#112233',
+      casing: { color: '#ffee00', type: 'center', width: 2 },
+      decoration: { type: 'inline-text', text: '边线' }
+    });
+    const state: ElementState<{ label: string }> = {
+      ...source,
+      style: {
+        ...border,
+        fill: { type: 'solid', color: '#ffffff' },
+        text: { text: '自动换行文本', fontSize: 14, padding: [8, 12, 8, 12] }
+      }
+    };
+    const { adapter, binding } = setup([state], presentation.port);
+    const feature = binding.requireFeature(state.id);
+    const labelFeature = adapter.presentationLabelLayer('default')!.getSource()!.getFeatures()[0]!;
+    const baseStyles = feature.getStyleFunction()?.(feature, 1) as Style[];
+    const labelStyles = labelFeature.getStyleFunction()?.(labelFeature, 1) as Style[];
+
+    expect(baseStyles.every((item) => item.getText() === null)).toBe(true);
+    expect(
+      baseStyles
+        .find((item) => item.getStroke()?.getColor() === '#112233')
+        ?.getStroke()
+        ?.getWidth()
+    ).toBe(4);
+    expect(
+      baseStyles
+        .find((item) => item.getStroke()?.getColor() === '#ffee00')
+        ?.getStroke()
+        ?.getWidth()
+    ).toBe(12);
+    expect(labelStyles.map((item) => item.getText()?.getText())).toEqual(expect.arrayContaining(['自动换行文本', '边线']));
+    expect(
+      labelStyles
+        .find((item) => item.getText()?.getText() === '边线')
+        ?.getText()
+        ?.getFont()
+    ).toContain('24px');
+    expect(labelStyles.every((item) => item.getFill() === null && item.getStroke() === null && item.getImage() === null)).toBe(true);
+
+    binding.destroy();
   });
 
   it('keeps wrapped Callout labels canonical without diverting ordinary Point text', () => {

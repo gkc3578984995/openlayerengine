@@ -53,6 +53,9 @@ export interface LineworkCompilationContext {
   readonly viewport?: PathViewport | undefined;
 }
 
+/** 显式文字 presentation 使用的 Linework 绘制分区。 */
+export type LineworkStylePartition = 'complete' | 'base' | 'label';
+
 /** 动画展示替身持有的稳定 linework Style/Geometry 池。 */
 export interface CompiledLineworkStylePool {
   /** 更新当前展示 Geometry，并返回本帧生效的稳定 Style。 */
@@ -172,28 +175,30 @@ interface PathPlacement {
 }
 
 /** 把一套 linework 编译为标准 OL Style 与批量派生 Geometry。 */
-export function compileLineworkStyles(spec: LineworkSpec, context: LineworkCompilationContext): Style[] {
+export function compileLineworkStyles(spec: LineworkSpec, context: LineworkCompilationContext, partition: LineworkStylePartition = 'complete'): Style[] {
   const expectedClosed = spec.contour?.kind === 'closed';
   const measured = measuredPaths(spec, context.geometry);
   if (measured.length === 0) return [];
 
   const styles: Style[] = [];
-  const paintTracks = deriveLineworkPaintTracks(spec);
-  const casingTrack = deriveLineworkCasingTrack(spec);
-  const trackCutouts = measured.map((path) => lineworkPaintCutouts(spec, spec.tracks, path, context));
-  if (casingTrack !== undefined) {
-    const casingCutouts = measured.map((path) => lineworkPaintCutouts(spec, [casingTrack], path, context));
-    styles.push(...compileTracks(spec, [casingTrack], measured, casingCutouts, context));
+  if (partition !== 'label') {
+    const paintTracks = deriveLineworkPaintTracks(spec);
+    const casingTrack = deriveLineworkCasingTrack(spec);
+    const trackCutouts = measured.map((path) => lineworkPaintCutouts(spec, spec.tracks, path, context));
+    if (casingTrack !== undefined) {
+      const casingCutouts = measured.map((path) => lineworkPaintCutouts(spec, [casingTrack], path, context));
+      styles.push(...compileTracks(spec, [casingTrack], measured, casingCutouts, context));
+    }
+    styles.push(...compileTracks(spec, spec.tracks, measured, trackCutouts, context));
+
+    const glyphPlacements: GlyphPlacement[] = [];
+    if (!expectedClosed) collectCaps(spec, measured, context.resolution, glyphPlacements);
+    collectDecorations(spec, measured, context.resolution, context.viewport, glyphPlacements);
+    styles.push(...compileGlyphPlacements(glyphPlacements, context));
+    styles.push(compileHitCorridor(paintTracks, measured, context));
   }
-  styles.push(...compileTracks(spec, spec.tracks, measured, trackCutouts, context));
 
-  const glyphPlacements: GlyphPlacement[] = [];
-  if (!expectedClosed) collectCaps(spec, measured, context.resolution, glyphPlacements);
-  collectDecorations(spec, measured, context.resolution, context.viewport, glyphPlacements);
-  styles.push(...compileGlyphPlacements(glyphPlacements, context));
-
-  if (spec.inlineText !== undefined) styles.push(...compileInlineText(spec, measured, context));
-  styles.push(compileHitCorridor(paintTracks, measured, context));
+  if (partition !== 'base' && spec.inlineText !== undefined) styles.push(...compileInlineText(spec, measured, context));
   return styles;
 }
 
@@ -1425,13 +1430,13 @@ function appendCapCutout(
 function inlineTextHalfWidth(spec: InlinePathTextSpec, measureText: LineworkTextMeasurer): number {
   const measuredWidth = safeMeasuredWidth(measureText(inlineTextFont(spec), spec.text), spec.fontSize, spec.text);
   const backgroundPadding = spec.backgroundFill === undefined ? 0 : (spec.backgroundPadding ?? 0);
-  const outlineWidth = spec.stroke?.width ?? 0;
+  const outlineWidth = spec.stroke === undefined ? 0 : (spec.stroke.width ?? 1);
   return measuredWidth / 2 + backgroundPadding + outlineWidth / 2 + spec.gapPadding;
 }
 
 function inlineTextViewportOutset(spec: InlinePathTextSpec, measureText: LineworkTextMeasurer): number {
   const backgroundPadding = spec.backgroundFill === undefined ? 0 : (spec.backgroundPadding ?? 0);
-  const outlineWidth = spec.stroke?.width ?? 0;
+  const outlineWidth = spec.stroke === undefined ? 0 : (spec.stroke.width ?? 1);
   const halfWidth = inlineTextHalfWidth(spec, measureText);
   const halfHeight = spec.fontSize / 2 + backgroundPadding + outlineWidth / 2;
   return Math.hypot(halfWidth, halfHeight);

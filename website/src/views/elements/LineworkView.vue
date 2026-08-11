@@ -207,10 +207,14 @@ const runtimeApi = ['lineStyles'] as const;
         <el-descriptions :column="1" border>
           <el-descriptions-item label="lineStyles.polyline()">polyline、lune-polyline、curve-polyline；最终轮廓必须是开放路径。</el-descriptions-item>
           <el-descriptions-item label="lineStyles.polygon()"
-            >polygon、ellipse、全部面箭头、rectangle、triangle、equilateral-triangle、assemble-polygon、closed-curve-polygon、sector、lune-polygon。</el-descriptions-item
+            >polygon、ellipse、全部面箭头、rectangle、triangle、equilateral-triangle、assemble-polygon、closed-curve-polygon、sector、lune-polygon、callout。</el-descriptions-item
           >
           <el-descriptions-item label="不支持">point 与 circle 没有路径轮廓声明，不能应用 linework。</el-descriptions-item>
           <el-descriptions-item label="Polygon 规则">只装饰最终 Polygon 的外环；重复内容在闭合缝两侧保持固定间距，并把余量集中在缝处。</el-descriptions-item>
+          <el-descriptions-item label="Callout 规则">
+            Linework 沿框体与可见尾巴组成的最终闭合外环布局；<code>inlineText</code> 沿该周长显示，与框体中心必需的顶层 <code>text</code>
+            相互独立。Callout 不接受开放 Linework 或 caps。
+          </el-descriptions-item>
         </el-descriptions>
         <el-alert class="doc-prose__alert" type="warning" :closable="false" show-icon title="轮廓不匹配会拒绝整次写入">
           把 polyline 工厂结果写入闭合 Shape，或把 polygon 工厂结果写入开放 Shape，会在提交前抛出参数错误，不留下部分状态。

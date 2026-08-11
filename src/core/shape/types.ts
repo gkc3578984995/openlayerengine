@@ -150,7 +150,7 @@ export const shapePathContours = Object.freeze({
   polygon: 'closed',
   circle: undefined,
   ellipse: 'closed',
-  callout: undefined,
+  callout: 'closed',
   'attack-arrow': 'closed',
   'tailed-attack-arrow': 'closed',
   'fine-arrow': 'closed',

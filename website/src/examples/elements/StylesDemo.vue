@@ -4,7 +4,7 @@ import CircleStyle from 'ol/style/Circle.js';
 import Fill from 'ol/style/Fill.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style from 'ol/style/Style.js';
-import { UnsupportedOperationError, stylePresets, useEarth } from '@vrsim/earth-engine-ol';
+import { UnsupportedOperationError, lineStyles, stylePresets, useEarth } from '@vrsim/earth-engine-ol';
 import type { CalloutSizeMode, Coordinate, Earth, ShapeInput, StylePatch, StylePresetName } from '@vrsim/earth-engine-ol';
 import '@vrsim/earth-engine-ol/style.css';
 import { createConfiguredLayer } from '../../config/mapSources';
@@ -126,7 +126,11 @@ const applyCalloutExample = () => {
     },
     style: {
       callout: { sizeMode: calloutSizeMode.value },
-      strokes: [{ color: '#be123c', width: 3, lineJoin: 'round' }],
+      ...lineStyles.polygon({
+        color: '#be123c',
+        tracks: { mode: 'double', patterns: ['solid', 'dashed'], width: 2 },
+        casing: { color: '#fda4af', type: 'center', width: 1 }
+      }),
       fill: { type: 'solid', color: 'rgba(255, 241, 242, 0.96)' },
       text: {
         text: 'maxWidth 控制 Draw 初始内容宽度；框体缩窄时文字继续自动换行',
@@ -141,7 +145,7 @@ const applyCalloutExample = () => {
   currentAction.value = 'callout';
   styleMode.value = 'structured';
   nativePatchResult.value = 'idle';
-  feedback.value = `已应用 Callout：sizeMode=${calloutSizeMode.value}，内容最大宽度 ${calloutMaxWidth.value}px；缩放地图可观察尺寸模式。`;
+  feedback.value = `已应用带闭合 Linework 边框的 Callout：sizeMode=${calloutSizeMode.value}，内容最大宽度 ${calloutMaxWidth.value}px；缩放地图可观察尺寸模式。`;
   focusPreview();
 };
 

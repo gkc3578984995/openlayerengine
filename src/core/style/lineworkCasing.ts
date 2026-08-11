@@ -47,6 +47,17 @@ export function deriveLineworkPaintTracks(spec: Pick<LineworkSpec, 'tracks' | 'c
   return casing === undefined ? spec.tracks : [casing, ...spec.tracks];
 }
 
+/** 返回闭合 Polygon 边界向内部占用的最大 CSS 像素厚度。 */
+export function lineworkClosedInwardInsetPx(spec: Pick<LineworkSpec, 'tracks' | 'casing' | 'contour'>): number {
+  if (spec.contour?.kind !== 'closed') return 0;
+  let inset = 0;
+  for (const track of deriveLineworkPaintTracks(spec)) {
+    const width = track.stroke.width ?? 1;
+    inset = Math.max(inset, width / 2 - track.offset);
+  }
+  return Math.max(0, inset);
+}
+
 /** 单轨端帽跟随轨道 offset；多轨端帽仍锚定逻辑路径端点。 */
 export function lineworkCapTrackOffset(spec: Pick<LineworkSpec, 'tracks'>): number {
   return spec.tracks.length === 1 ? (spec.tracks[0]?.offset ?? 0) : 0;

@@ -11,6 +11,7 @@ import { PrintLegendGraphicRenderer } from '../src/adapters/openlayers/PrintLege
 import { IsolatedCanvasIcon } from '../src/adapters/openlayers/style/IsolatedCanvasIcon.js';
 import { StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import { basicShapeDefinitions } from '../src/builtins/shapes/basic.js';
+import { lineStyles } from '../src/builtins/styles/lineStyles.js';
 import type { PrintLegendResult, PrintStructuredLegendSymbol } from '../src/core/print/types.js';
 import { ShapeRegistry } from '../src/core/shape/ShapeRegistry.js';
 
@@ -212,9 +213,14 @@ describe('PrintLegendGraphicRenderer', () => {
 
   it('uses the Callout presentation geometry and preserves its explicit label through fitting', async () => {
     const renderer = createRenderer();
+    const border = lineStyles.polygon({
+      color: '#1677ff',
+      casing: { color: '#93c5fd', type: 'center', width: 1 },
+      decoration: { type: 'inline-text', text: '边线' }
+    });
     const symbol = structuredSymbol('callout', {
+      ...border,
       fill: { type: 'solid', color: '#ffffff' },
-      strokes: [{ color: '#1677ff', width: 2 }],
       text: {
         text: '指挥所',
         fontSize: 12,
@@ -233,6 +239,9 @@ describe('PrintLegendGraphicRenderer', () => {
     expect(label?.text).toBe('指挥所');
     expect(label?.visualScale).toBeGreaterThan(0);
     expect((geometry as PresentedPolygonGeometry).getCoordinates()[0]).toHaveLength(8);
+    expect(renderHarness.draws.some(({ style }) => (style as Style).getStroke()?.getColor() === '#1677ff')).toBe(true);
+    expect(renderHarness.draws.some(({ style }) => (style as Style).getStroke()?.getColor() === '#93c5fd')).toBe(true);
+    expect(renderHarness.draws.some(({ style }) => (style as Style).getText()?.getText() === '边线')).toBe(true);
     expect(renderHarness.draws.some(({ style }) => ((style as Style).getText()?.getText() as string | undefined)?.includes('指挥所') === true)).toBe(true);
 
     resources.destroy();
