@@ -155,6 +155,50 @@ describe('ElementService', () => {
     expect(() => elements.add({ geometry: { type: 'point', controlPoints: [[0, 0]] }, unknown: true } as never)).toThrow(InvalidArgumentError);
   });
 
+  it('通过 get 保留结构化样式的顺时针度值，并只在 OpenLayers 投影中转换为弧度', () => {
+    const { elements } = setup(['rotated-point', 'rotated-line']);
+    const point = elements.add({
+      geometry: { type: 'point', controlPoints: [[1, 2]] },
+      style: {
+        symbol: { type: 'icon', src: '/marker.png', rotation: 450 },
+        text: { text: '朝向', rotation: -45 }
+      }
+    });
+    const line = elements.add({
+      geometry: {
+        type: 'polyline',
+        controlPoints: [
+          [0, 0],
+          [10, 0]
+        ]
+      },
+      style: {
+        strokes: [{ color: '#1677ff', width: 2 }],
+        decorations: [{ type: 'arrow', placement: 'end', symbol: { type: 'icon', src: '/arrow.png', rotation: 30 } }]
+      }
+    });
+
+    expect(elements.get(point.id)?.state.style).toMatchObject({
+      symbol: { rotation: 450 },
+      text: { rotation: -45 }
+    });
+    expect(elements.get(line.id)?.state.style).toMatchObject({ decorations: [{ symbol: { rotation: 30 } }] });
+
+    const pointStyles = point.olFeature.getStyleFunction()?.(point.olFeature, 1);
+    const resolvedPointStyles = pointStyles === undefined ? [] : Array.isArray(pointStyles) ? pointStyles : [pointStyles];
+    expect(resolvedPointStyles[0]?.getImage()?.getRotation()).toBeCloseTo((Math.PI * 5) / 2);
+    expect(resolvedPointStyles[0]?.getText()?.getRotation()).toBeCloseTo(-Math.PI / 4);
+
+    const lineStyles = line.olFeature.getStyleFunction()?.(line.olFeature, 1);
+    const resolvedLineStyles = lineStyles === undefined ? [] : Array.isArray(lineStyles) ? lineStyles : [lineStyles];
+    expect(
+      resolvedLineStyles
+        .find((style) => style.getImage() !== null)
+        ?.getImage()
+        ?.getRotation()
+    ).toBeCloseTo(Math.PI / 6);
+  });
+
   it('accepts flat XY input at every element write boundary and keeps read state canonical', () => {
     const { elements } = setup(['point', 'line', 'circle', 'copy']);
     const pointInput: number[] = [120, 0];
