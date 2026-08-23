@@ -273,6 +273,6 @@ export class ShapeRegistry {
 
   /** 列出已经注册的图形类型。 */
   types(): readonly ShapeType[] {
-    return Object.freeze([...this.#definitions.keys()]);
+    return Object.freeze(shapeTypes.filter((type) => this.#definitions.has(type)));
   }
 }

@@ -174,7 +174,7 @@ export class ShapePresentationAdapter implements ShapePresentationPort {
 
   #toCoordinate(pixel: Pixel, template?: Coordinate): Coordinate {
     if (pixel.length < 2 || !Number.isFinite(pixel[0]) || !Number.isFinite(pixel[1])) {
-      throw new InvalidArgumentError('Callout CSS pixel must contain two finite numbers');
+      throw new InvalidArgumentError('Shape presentation CSS pixel must contain two finite numbers');
     }
     if (this.#framePending) return this.#toCoordinateFromView(pixel, template);
     const coordinate = this.#map.getCoordinateFromPixel([pixel[0], pixel[1]]);
@@ -239,11 +239,11 @@ export class ShapePresentationAdapter implements ShapePresentationPort {
     const rotation = this.#view.getRotation();
     const center = this.#view.getCenter();
     if (!Number.isFinite(rotation)) {
-      throw new CapabilityError('Current View cannot resolve Callout CSS pixels before rendering');
+      throw new CapabilityError('Current View cannot resolve Shape presentation CSS pixels before rendering');
     }
     const centerX = center?.[0] ?? 0;
     const centerY = center?.[1] ?? 0;
-    if (!Number.isFinite(centerX) || !Number.isFinite(centerY)) throw new CapabilityError('Current View has no finite Callout center');
+    if (!Number.isFinite(centerX) || !Number.isFinite(centerY)) throw new CapabilityError('Current View has no finite Shape presentation center');
     return { centerX, centerY, resolution, cosine: Math.cos(rotation), sine: Math.sin(rotation) };
   }
 

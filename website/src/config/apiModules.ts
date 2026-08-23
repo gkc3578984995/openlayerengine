@@ -128,6 +128,8 @@ export const apiModules: readonly ApiModuleDefinition[] = [
       'TextSpec',
       'CalloutStyleSpec',
       'CalloutSizeMode',
+      'FlagStyleSpec',
+      'FlagSizeMode',
       'ArrowDecorationSpec',
       'Color',
       'StylePresetName'

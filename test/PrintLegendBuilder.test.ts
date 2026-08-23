@@ -310,6 +310,16 @@ describe('PrintLegendBuilder', () => {
         ...element('callout', true),
         type: 'callout' as const,
         style: { fill: { type: 'solid' as const, color: '#ffffff' }, strokes: [{ color: '#1677ff', width: 2 }] }
+      },
+      {
+        ...element('rectangle-flag', true),
+        type: 'rectangle-flag' as const,
+        style: { text: { text: '矩形旗' }, fill: { type: 'solid' as const, color: '#ffffff' }, strokes: [{ color: '#1677ff', width: 2 }] }
+      },
+      {
+        ...element('triangle-flag', true),
+        type: 'triangle-flag' as const,
+        style: { text: { text: '三角旗' }, fill: { type: 'solid' as const, color: '#ffffff' }, strokes: [{ color: '#1677ff', width: 2 }] }
       }
     ];
     const intersectsFootprint = vi.fn(() => true);
@@ -339,11 +349,13 @@ describe('PrintLegendBuilder', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it('keeps nativeStyle as the only dynamic placeholder boundary and excludes callouts', () => {
+  it('keeps nativeStyle as the only dynamic placeholder boundary and excludes text annotations', () => {
     const nativeStyle = createNativeStyleRef();
     const elements = [
       { ...element('native', true), style: nativeStyle },
-      { ...element('native-callout', true), type: 'callout' as const, style: nativeStyle }
+      { ...element('native-callout', true), type: 'callout' as const, style: nativeStyle },
+      { ...element('native-rectangle-flag', true), type: 'rectangle-flag' as const, style: nativeStyle },
+      { ...element('native-triangle-flag', true), type: 'triangle-flag' as const, style: nativeStyle }
     ];
     const intersectsFootprint = vi.fn(() => true);
     const builder = new PrintLegendBuilder({

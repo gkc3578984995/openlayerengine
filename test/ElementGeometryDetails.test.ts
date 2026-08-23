@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Coordinate } from '../src/core/common/types.js';
 import { InvalidArgumentError } from '../src/core/errors.js';
 import { createRenderGeometryDetails } from '../src/core/shape/geometryDetails.js';
 import type { RenderGeometryState, ShapeState } from '../src/core/shape/types.js';
@@ -249,5 +250,40 @@ describe('Element 统一几何详情', () => {
     expect(details.controlPoints?.[0]).not.toBe(state.anchor);
     expect(Object.isFrozen(details.controlPoints)).toBe(true);
     expect(details.renderGeometry).not.toHaveProperty('label');
+  });
+
+  it.each([
+    ['rectangle-flag', 60],
+    ['triangle-flag', -60]
+  ] as const)('%s 详情只返回 referenceResolution 基准的两点骨架', (type, signedWidth) => {
+    const state: ShapeState<typeof type> = {
+      type,
+      poleBase: [10, 20, 7],
+      size: [signedWidth, 80],
+      referenceResolution: 2
+    };
+    const sizePoint = [10 + signedWidth * 2, 180, 7] as Coordinate;
+    const details = createElementGeometryDetails(state, { type: 'polyline', coordinates: [state.poleBase, sizePoint] });
+    const minX = Math.min(state.poleBase[0], sizePoint[0]);
+    const maxX = Math.max(state.poleBase[0], sizePoint[0]);
+
+    expect(details.renderGeometry).toEqual({ type: 'polyline', coordinates: [state.poleBase, sizePoint] });
+    expect(details.extent).toEqual([minX, 20, maxX, 180]);
+    expect(details.extentPoints).toEqual([
+      [minX, 20],
+      [maxX, 20],
+      [maxX, 180],
+      [minX, 180]
+    ]);
+    expect(details.rangePoints).toEqual([[state.poleBase, sizePoint]]);
+    expect(details.controlPoints).toEqual([state.poleBase, sizePoint]);
+    expect(details.center).toBeNull();
+    expect(details.radius).toBeNull();
+    expect(details.controlPoints?.[0]).not.toBe(state.poleBase);
+    expect(Object.isFrozen(details.extent)).toBe(true);
+    expect(Object.isFrozen(details.extentPoints)).toBe(true);
+    expect(details.extentPoints.every(Object.isFrozen)).toBe(true);
+    expect(Object.isFrozen(details.controlPoints)).toBe(true);
+    expect(details.controlPoints?.every(Object.isFrozen)).toBe(true);
   });
 });

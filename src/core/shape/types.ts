@@ -23,11 +23,16 @@ export const shapeTypes = Object.freeze([
   'sector',
   'lune-polygon',
   'lune-polyline',
-  'curve-polyline'
+  'curve-polyline',
+  'rectangle-flag',
+  'triangle-flag'
 ] as const);
 
 /** 内置图形类型名称。 */
 export type ShapeType = (typeof shapeTypes)[number];
+
+/** 使用旗杆底点和逻辑尺寸表达的内置旗帜类型。 */
+export type FlagShapeType = Extract<ShapeType, 'rectangle-flag' | 'triangle-flag'>;
 
 /**
  * 图形输入。写入 Element 时可使用扁平坐标或嵌套坐标。
@@ -58,15 +63,27 @@ export type ShapeInput<T extends ShapeType = ShapeType> = T extends 'circle'
         /** 尺寸对应的 View resolution；省略时由当前 Earth 在写入前捕获。 */
         readonly referenceResolution?: number;
       }
-    : {
-        /** 图形类型判别字段。 */
-        readonly type: T;
-        /** 二维扁平数组，或二维、三维嵌套坐标。 */
-        readonly controlPoints: readonly number[] | readonly (readonly number[])[];
-      };
+    : T extends 'rectangle-flag' | 'triangle-flag'
+      ? {
+          /** 旗帜类型判别字段。 */
+          readonly type: T;
+          /** 旗杆底部的二维或三维坐标。 */
+          readonly poleBase: readonly number[];
+          /** 有符号旗面宽度和正旗杆高度，单位为逻辑 CSS 像素。 */
+          readonly size: readonly [signedWidthPx: number, poleHeightPx: number];
+          /** 尺寸对应的 View resolution；省略时由当前 Earth 在写入前捕获。 */
+          readonly referenceResolution?: number;
+        }
+      : {
+          /** 图形类型判别字段。 */
+          readonly type: T;
+          /** 二维扁平数组，或二维、三维嵌套坐标。 */
+          readonly controlPoints: readonly number[] | readonly (readonly number[])[];
+        };
 
 /**
- * 图形状态。圆使用圆心和半径，Callout 使用定位点、文本框中心、逻辑 CSS 像素尺寸和基准分辨率，其余图形使用有序控制点。
+ * 图形状态。圆使用圆心和半径；Callout 使用定位点、文本框中心、逻辑 CSS 像素尺寸和基准分辨率；
+ * 旗帜使用旗杆底点、有符号旗面宽度、正旗杆高度和基准分辨率；其余图形使用有序控制点。
  *
  * @typeParam T 状态对应的图形类型。
  */
@@ -92,20 +109,31 @@ export type ShapeState<T extends ShapeType = ShapeType> = T extends 'circle'
         /** `size` 对应的正有限 View resolution。 */
         readonly referenceResolution: number;
       }
-    : {
-        /** 图形类型判别字段。 */
-        readonly type: T;
-        /** 按顺序定义图形的控制点。 */
-        readonly controlPoints: readonly Coordinate[];
-      };
+    : T extends 'rectangle-flag' | 'triangle-flag'
+      ? {
+          /** 旗帜类型判别字段。 */
+          readonly type: T;
+          /** 当前 View 投影中的旗杆底部。 */
+          readonly poleBase: Coordinate;
+          /** 有符号旗面宽度和正旗杆高度，单位为逻辑 CSS 像素。 */
+          readonly size: readonly [signedWidthPx: number, poleHeightPx: number];
+          /** `size` 对应的正有限 View resolution。 */
+          readonly referenceResolution: number;
+        }
+      : {
+          /** 图形类型判别字段。 */
+          readonly type: T;
+          /** 按顺序定义图形的控制点。 */
+          readonly controlPoints: readonly Coordinate[];
+        };
 
-/** Polygon 上仅供展示编译器消费的临时中心文字。 @internal */
+/** View-dependent presentation 仅供展示编译器消费的临时文字。 @internal */
 export interface RenderTextLabel {
   /** 文字固定使用的显式定位点。 */
   readonly coordinate: Coordinate;
   /** 已完成自动换行、但不会写回 StyleSpec 的展示文字。 */
   readonly text: string;
-  /** Callout 本帧统一应用于文字与框体长度量的倍率。 */
+  /** 本帧统一应用于文字与主体长度量的倍率。 */
   readonly visualScale?: number;
 }
 
@@ -140,6 +168,19 @@ export type RenderGeometryState =
       readonly radius: number;
     };
 
+/** 只在展示管线中组合多个规范几何的非递归集合。 @internal */
+export interface PresentationGeometryCollectionState {
+  /** 展示几何集合判别字段。 */
+  readonly type: 'geometry-collection';
+  /** 按稳定顺序组合的规范几何；集合不得嵌套。 */
+  readonly children: readonly RenderGeometryState[];
+  /** 集合级显式文字，公共几何详情不会暴露。 */
+  readonly label?: RenderTextLabel;
+}
+
+/** Shape presentation、交互预览和动画帧可以使用的内部几何。 @internal */
+export type PresentationGeometryState = RenderGeometryState | PresentationGeometryCollectionState;
+
 /** ShapeDefinition 为最终路径几何声明的轮廓语义。 */
 export type ShapePathContourKind = 'open' | 'closed';
 
@@ -165,7 +206,9 @@ export const shapePathContours = Object.freeze({
   sector: 'closed',
   'lune-polygon': 'closed',
   'lune-polyline': 'open',
-  'curve-polyline': 'open'
+  'curve-polyline': 'open',
+  'rectangle-flag': undefined,
+  'triangle-flag': undefined
 } as const satisfies Record<ShapeType, ShapePathContourKind | undefined>);
 
 /** 路径或面箭头的揭示方向。 */
@@ -343,7 +386,7 @@ export interface ShapePresentationResult<S extends ShapeState = ShapeState> {
   /** 已应用自动尺寸和边界约束的工作状态。 */
   readonly state: S;
   /** 可直接投影到原生 Feature 的标准渲染几何。 */
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   /**
    * Transform 选中框使用的权威基准几何。
    *

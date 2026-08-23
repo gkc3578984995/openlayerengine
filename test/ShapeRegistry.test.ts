@@ -38,6 +38,8 @@ const inputs: Record<ShapeType, unknown> = {
     ]
   },
   callout: { type: 'callout', anchor: [0, 0], center: [3, 2], size: [120, 48], referenceResolution: 1 },
+  'rectangle-flag': { type: 'rectangle-flag', poleBase: [0, 0], size: [80, 100], referenceResolution: 1 },
+  'triangle-flag': { type: 'triangle-flag', poleBase: [0, 0], size: [-80, 100], referenceResolution: 1 },
   'attack-arrow': {
     type: 'attack-arrow',
     controlPoints: [
@@ -408,7 +410,9 @@ describe('ShapeRegistry', () => {
       ['lune-polygon', standard],
       ['lune-polyline', [...standard, 'path']],
       ['curve-polyline', [...standard, ...structural, 'path']],
-      ['callout', ['draw', 'edit', 'translate']]
+      ['callout', ['draw', 'edit', 'translate']],
+      ['rectangle-flag', ['draw', 'edit', 'translate']],
+      ['triangle-flag', ['draw', 'edit', 'translate']]
     ]);
 
     for (const type of shapeTypes) expect(new Set(registry.get(type).capabilities), type).toEqual(new Set(expected.get(type)));
@@ -427,7 +431,7 @@ describe('ShapeRegistry', () => {
   it('contains the frozen canonical Shape tuple and renders every definition with pure finite data', () => {
     const registry = createBuiltinShapeRegistry();
 
-    expect(shapeTypes).toHaveLength(21);
+    expect(shapeTypes).toHaveLength(23);
     expect(Object.isFrozen(shapeTypes)).toBe(true);
     expect(shapeTypes).toBe(coreShapeTypes);
     expect(registry.types()).toEqual(shapeTypes);

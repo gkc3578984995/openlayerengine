@@ -9,6 +9,7 @@ import { createShapeExampleInput } from '../../config/shapeExamples';
 const LAYER_ID = 'docs-edit-targets';
 const TARGET_ID = 'docs-edit-target';
 const DEFAULT_TARGET: InteractionTargetId = 'callout';
+const isFlagTarget = (id: InteractionTargetId) => id === 'rectangle-flag' || id === 'triangle-flag';
 const ICON_SOURCE =
   'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="48" height="56" viewBox="0 0 48 56"%3E%3Cpath fill="%232563eb" stroke="white" stroke-width="3" d="M24 2C12.4 2 3 11.4 3 23c0 15.8 21 31 21 31s21-15.2 21-31C45 11.4 35.6 2 24 2Z"/%3E%3Ccircle cx="24" cy="23" r="8" fill="white"/%3E%3C/svg%3E';
 
@@ -40,6 +41,7 @@ const supportRows = interactionTargetExamples.map((target) => ({
 const controlPointCount = (geometry: ShapeState) => {
   if (geometry.type === 'circle') return 2;
   if (geometry.type === 'callout') return 10;
+  if (geometry.type === 'rectangle-flag' || geometry.type === 'triangle-flag') return 2;
   return geometry.controlPoints.length;
 };
 
@@ -58,6 +60,19 @@ const styleFor = (id: InteractionTargetId): StyleSpec => {
         maxWidth: 220,
         padding: [12, 16, 12, 16],
         fontSize: 16,
+        fill: { type: 'solid', color: '#1e3a8a' }
+      }
+    };
+  }
+  if (isFlagTarget(id)) {
+    return {
+      flag: { sizeMode: 'map' },
+      strokes: [{ color: '#2563eb', width: 3, lineJoin: 'round' }],
+      fill: { type: 'solid', color: 'rgba(239, 246, 255, 0.96)' },
+      text: {
+        text: id === 'rectangle-flag' ? 'p0 固定原 p1 重算；p1 固定 p0 改尺寸' : '负宽三角旗；拖动 p1 可跨过旗杆翻转方向',
+        padding: [8, 12, 8, 12],
+        fontSize: 15,
         fill: { type: 'solid', color: '#1e3a8a' }
       }
     };
@@ -215,7 +230,7 @@ onBeforeUnmount(() => {
       type="info"
       :closable="false"
       show-icon
-      title="Callout 使用 1 个 anchor + 8 个框体缩放点 + 1 个 center；颜色、尺寸、hover 与 active 状态复用统一 Edit 控制点规范。"
+      title="Callout 使用 10 个 contextual 控制点；两种 Flag 只使用 p0 与 p1。颜色、尺寸、hover 与 active 状态复用统一 Edit 控制点规范。"
     />
 
     <div class="edit-session-demo__catalog" aria-label="Edit 目标目录">
@@ -237,7 +252,9 @@ onBeforeUnmount(() => {
     <el-descriptions class="edit-session-demo__target-detail" :column="2" border>
       <el-descriptions-item label="当前目标">{{ selectedTarget.label }}</el-descriptions-item>
       <el-descriptions-item label="ShapeType">{{ selectedTarget.type }}</el-descriptions-item>
-      <el-descriptions-item label="移动控制点">{{ selectedTargetId === 'callout' ? '1 个 anchor + 8 个 resize + 1 个 center' : '支持' }}</el-descriptions-item>
+      <el-descriptions-item label="移动控制点">
+        {{ selectedTargetId === 'callout' ? '1 个 anchor + 8 个 resize + 1 个 center' : isFlagTarget(selectedTargetId) ? '2 个：p0 杆底 + p1 尺寸' : '支持' }}
+      </el-descriptions-item>
       <el-descriptions-item label="插入 / 删除">
         {{ selectedTarget.edit.insert ? '支持 Alt + 单击插入 / 删除' : '— 不支持，只有固定控制点' }}
       </el-descriptions-item>
@@ -286,7 +303,9 @@ onBeforeUnmount(() => {
         {{
           selectedTargetId === 'callout'
             ? '拖拽 anchor 改变指向；拖拽 center 只移动框体；左右中点改宽并自动适高'
-            : '先点“开始编辑当前目标”，再拖拽地图上的蓝色控制点'
+            : isFlagTarget(selectedTargetId)
+              ? '拖拽 p0 时固定操作开始前的 p1 并重算；拖拽 p1 时固定 p0 调整有符号宽度与杆高'
+              : '先点“开始编辑当前目标”，再拖拽地图上的蓝色控制点'
         }}
       </div>
     </div>

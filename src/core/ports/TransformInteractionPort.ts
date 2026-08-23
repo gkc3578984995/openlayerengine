@@ -1,5 +1,5 @@
 import type { Coordinate, Pixel } from '../common/types.js';
-import type { RenderGeometryState, ShapeType } from '../shape/types.js';
+import type { PresentationGeometryState, RenderGeometryState, ShapeType } from '../shape/types.js';
 import type { ElementStyleState, StyleSpec } from '../style/types.js';
 import type { EditControlAnchor, EditInsertionAnchor, EditInteractionAnchor } from './EditInteractionPort.js';
 
@@ -55,7 +55,7 @@ export interface TransformInteractionTarget {
   /** 目标所在的渲染图层 ID。 */
   readonly layerId: string;
   /** 当前工作几何的渲染快照。 */
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   /** presentation 可选提供的选中框基准；预览和业务命中仍使用完整 geometry。 */
   readonly selectionGeometry?: RenderGeometryState;
   /** 目标 Element 的样式快照。 */
@@ -82,7 +82,7 @@ export interface TransformInteractionTarget {
 
 export interface TransformCopyPreview {
   /** 复制预览几何。 */
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   /** 复制预览样式。 */
   readonly style: ElementStyleState;
 }

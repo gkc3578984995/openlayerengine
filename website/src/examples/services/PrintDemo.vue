@@ -78,7 +78,7 @@ const artifactReady = computed(() => outputUrl.value !== null && outputName.valu
 const createLayout = (): PrintSpec['layout'] => ({
   classification: '内部资料',
   title: contentScenario.value === 'structured-catalog' ? '内置图形与样式总览' : 'nativeStyle 打印边界',
-  subtitle: contentScenario.value === 'structured-catalog' ? '21 种 ShapeType 与图片符号' : '动态样式需要显式确认',
+  subtitle: contentScenario.value === 'structured-catalog' ? '23 种 ShapeType 与图片符号' : '动态样式需要显式确认',
   date: '2026-07-27',
   issuer: '城市运行中心'
 });
@@ -384,7 +384,7 @@ const switchContentScenario = () => {
   earth.map.renderSync();
   operationResult.value =
     contentScenario.value === 'structured-catalog'
-      ? `已切换到全部 ${PRINT_STRUCTURED_ELEMENT_COUNT} 个结构化 Element；自动图例预计 ${PRINT_AUTOMATIC_LEGEND_ITEM_COUNT} 项（Callout 不入图例），请重新创建 PrintSession`
+      ? `已切换到全部 ${PRINT_STRUCTURED_ELEMENT_COUNT} 个结构化 Element；自动图例预计 ${PRINT_AUTOMATIC_LEGEND_ITEM_COUNT} 项（Callout 与两种 Flag 不入图例），请重新创建 PrintSession`
       : '已切换到 nativeStyle 告警边界；请重新创建 PrintSession';
 };
 
@@ -504,17 +504,17 @@ onBeforeUnmount(() => {
             </div>
             <div class="print-demo__titles">
               <strong>{{ contentScenario === 'structured-catalog' ? '内置图形与样式总览' : 'nativeStyle 打印边界' }}</strong>
-              <span>{{ contentScenario === 'structured-catalog' ? '21 种 ShapeType 与图片符号' : '动态样式需要显式确认' }}</span>
+              <span>{{ contentScenario === 'structured-catalog' ? '23 种 ShapeType 与图片符号' : '动态样式需要显式确认' }}</span>
             </div>
             <div class="print-demo__paper-map">
               <div class="print-demo__legend">
                 <strong>图例</strong>
                 <template v-if="contentScenario === 'structured-catalog'">
-                  <span><i class="print-demo__dot print-demo__dot--blue"></i>21 种 ShapeType 全部可见</span>
+                  <span><i class="print-demo__dot print-demo__dot--blue"></i>23 种 ShapeType 全部可见</span>
                   <span><img class="print-demo__legend-icon" :src="PRINT_SPRITE_ICON_SOURCE" alt="" />两个自包含图片 Point</span>
                   <span><i class="print-demo__area"></i>纯色与五种 PatternFill</span>
                   <span><i class="print-demo__linework"></i>多描边、Decoration 与 Linework</span>
-                  <span>自动图例 {{ PRINT_AUTOMATIC_LEGEND_ITEM_COUNT }} 项（Callout 不入图例）</span>
+                  <span>自动图例 {{ PRINT_AUTOMATIC_LEGEND_ITEM_COUNT }} 项（Callout 与两种 Flag 不入图例）</span>
                 </template>
                 <span v-else><i class="print-demo__linework"></i>动态样式（无法自动解析）</span>
               </div>

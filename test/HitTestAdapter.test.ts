@@ -15,6 +15,7 @@ import { GeometryCodec } from '../src/adapters/openlayers/GeometryCodec.js';
 import { HitTestAdapter } from '../src/adapters/openlayers/HitTestAdapter.js';
 import { LayerAdapter } from '../src/adapters/openlayers/LayerAdapter.js';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import { basicShapeDefinitions } from '../src/builtins/shapes/basic.js';
 import { ElementStore } from '../src/core/element/ElementStore.js';
@@ -27,6 +28,7 @@ import { LayerServiceImpl } from '../src/facade/LayerService.js';
 import { assertStructuredStyleSpec } from '../src/services/style/StyleService.js';
 import { coversCapabilities } from './fixtures/capabilityCoverage.js';
 import { createTestMap } from './fixtures/Task8Map.js';
+import { testShapePresentation } from './helpers/shapePresentation.js';
 
 function setup() {
   const map = createTestMap();
@@ -44,8 +46,8 @@ function setup() {
   const layers = new LayerServiceImpl(manager, adapter, refs);
   layers.add({ kind: 'vector', id: 'second' });
   const compiler = new StyleCompiler(refs, { getViewRotation: () => 0.25 });
-  const geometry = new GeometryCodec(shapes, identityShapeProjection);
-  const binding = new FeatureBinding(store, adapter, geometry, compiler);
+  const geometry = new GeometryCodec(shapes, identityShapeProjection, testShapePresentation);
+  const binding = new FeatureBinding(store, adapter, geometry, compiler, { shapePresentation: testShapePresentation });
   const hitTest = new HitTestAdapter(map, store, manager, adapter, binding, { hitTolerance: 7 });
   const elements = new ElementServiceImpl(store, manager, binding, geometry, layers, refs, hitTest);
   return { adapter, binding, elements, hitTest, layers, manager, map, store };
@@ -105,6 +107,38 @@ describe('HitTestAdapter', () => {
 
     expect(hitTest.atPixel([10, 20])).toEqual({ elementId: element.id, layerId: 'default' });
     expect(binding.elementIdFor(external)).toBeUndefined();
+  });
+
+  it('keeps a text-only flag hittable through its main collection while excluding the label companion', () => {
+    const { adapter, binding, elements, hitTest, map } = setup();
+    const flag = elements.add({
+      geometry: { type: 'rectangle-flag', poleBase: [0, 0], size: [48, 80], referenceResolution: 1 },
+      style: { text: { text: '旗帜' }, flag: { sizeMode: 'map' } }
+    });
+    const geometry = flag.olFeature.getGeometry();
+    if (!(geometry instanceof PresentedGeometryCollection)) throw new Error('Flag must use a GeometryCollection');
+    const styles = flag.olFeature.getStyleFunction()?.(flag.olFeature, 1) as Style[];
+    const corridor = styles.find((style) => style.getFill() !== null && style.getStroke() !== null);
+    expect(corridor?.getFill()?.getColor()).toEqual([0, 0, 0, 0]);
+    expect(corridor?.getStroke()?.getColor()).toEqual([0, 0, 0, 0]);
+    expect(corridor?.getStroke()?.getWidth()).toBe(6);
+    expect(corridor?.getText()).toBeNull();
+
+    const companionLayer = adapter.presentationLabelLayer('default');
+    const companion = companionLayer?.getSource()?.getFeatures()[0];
+    if (companionLayer === undefined || companion === undefined) throw new Error('Flag label companion was not created');
+    expect(binding.resolveFeature(companion)).toBeUndefined();
+
+    const mainLayer = adapter.requireLayer('default');
+    vi.spyOn(map, 'forEachFeatureAtPixel').mockImplementation(((pixel, callback, options) => {
+      expect(pixel).toEqual([24, -60]);
+      expect(options?.layerFilter?.(companionLayer as never)).toBe(false);
+      expect(options?.layerFilter?.(mainLayer as never)).toBe(true);
+      expect(callback(companion, companionLayer as never, companion.getGeometry() as never)).toBeUndefined();
+      return callback(flag.olFeature, mainLayer as never, geometry as never);
+    }) as typeof map.forEachFeatureAtPixel);
+
+    expect(hitTest.atPixel([24, -60])).toEqual({ elementId: flag.id, layerId: 'default' });
   });
 
   it('filters external layers and ignores hidden elements/layers', () => {

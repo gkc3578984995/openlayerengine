@@ -6,7 +6,8 @@ import {
   type EditSession,
   type Element,
   type InteractionPolicy,
-  type ShapeType
+  type ShapeType,
+  type StyleSpec
 } from '@vrsim/earth-engine-ol';
 import type { ScenarioDefinition, SelectOption } from '../harness/types.js';
 
@@ -32,7 +33,9 @@ const shapeOptions = [
   { label: '弓形面（lune-polygon）', value: 'lune-polygon' },
   { label: '弓形线（lune-polyline）', value: 'lune-polyline' },
   { label: '曲线（curve-polyline）', value: 'curve-polyline' },
-  { label: '文本标注框（callout）', value: 'callout' }
+  { label: '文本标注框（callout）', value: 'callout' },
+  { label: '矩形旗（rectangle-flag）', value: 'rectangle-flag' },
+  { label: '三角旗（triangle-flag）', value: 'triangle-flag' }
 ] as const satisfies readonly SelectOption<ShapeType>[];
 const policyOptions = [
   { label: 'replace（替换当前交互）', value: 'replace' },
@@ -48,6 +51,7 @@ export const drawEditScenario: ScenarioDefinition = {
     '从 ShapeType 下拉框逐项选择图形，点击“启动 Draw”，再按地图提示完成绘制；不定长图形可右键或点击“finish()”结束。',
     '绘制过程中使用 undo()、redo()，并观察 start、change、click、complete、cancel 事件和 finished Promise。',
     '选择保留的元素后启动 Edit，拖动、插入或删除控制点，再分别验证 finish()、cancel()、destroy() 以及 underlay。',
+    '选择两种旗帜：第 1 点确定杆底、第 2 点确定有符号宽度与杆高；Edit 中拖 p0 时确认原 p1 固定并重算，拖 p1 时确认 p0 固定，文字在旗面内换行并省略。',
     '执行 replace/reject 冲突探针，确认同一 Earth 始终只有一个互斥交互会话。',
     '使用 query()、clear(selector) 和 clear() 验证 DrawService 只管理自身完成的元素。'
   ],
@@ -103,6 +107,11 @@ export const drawEditScenario: ScenarioDefinition = {
     const underlay = context.checkbox(editOptionsSection, '显示原始底图（underlay）', true);
     const editPolicy = context.select(editOptionsSection, '编辑冲突策略（policy）', policyOptions, 'replace');
     const editActions = context.actions(editOptionsSection);
+    context.note(
+      editOptionsSection,
+      'Flag 只有 p0 / p1 两个不可增删的 contextual 控制点：p0 固定拖拽开始前的派生 p1 后重算，p1 固定 p0 调整有符号宽度与正杆高；整体移动请使用 Transform。',
+      '提示'
+    );
 
     const serviceSection = context.section('服务与冲突探针', '直接验证 DrawService.query()、clear() 以及 replace/reject 两种互斥策略。');
     const serviceActions = context.actions(serviceSection);
@@ -184,31 +193,13 @@ export const drawEditScenario: ScenarioDefinition = {
       '启动 Draw',
       () => {
         closeExclusive();
+        const selectedShapeType = shape.value as ShapeType;
         const session = earth.draw.start<{ createdBy: string; selectedType: ShapeType }>({
-          type: shape.value as ShapeType,
+          type: selectedShapeType,
           layerId,
           module: module.value,
-          style: {
-            strokes: [{ color: '#2563eb', width: 3, lineDash: [10, 6], lineCap: 'round', lineJoin: 'round' }],
-            fill: { type: 'solid', color: 'rgba(37, 99, 235, 0.2)' },
-            symbol: {
-              type: 'circle',
-              radius: 7,
-              fill: { type: 'solid', color: '#2563eb' },
-              stroke: { color: '#ffffff', width: 2 }
-            },
-            text:
-              shape.value === 'callout'
-                ? {
-                    text: 'Callout 两点绘制：先定位 anchor，再定位文本框中心；文字自动换行',
-                    maxWidth: 220,
-                    padding: [12, 16, 12, 16],
-                    fontSize: 16,
-                    fill: { type: 'solid', color: '#0f172a' }
-                  }
-                : { text: shape.value, fontSize: 12, fill: { type: 'solid', color: '#0f172a' }, offsetY: -16 }
-          },
-          data: { createdBy: 'draw-edit 验收场景', selectedType: shape.value as ShapeType },
+          style: drawStyle(selectedShapeType),
+          data: { createdBy: 'draw-edit 验收场景', selectedType: selectedShapeType },
           limit: Math.max(0, Math.trunc(limit.valueAsNumber || 0)),
           keepGraphics: keepGraphics.checked,
           policy: policy.value as InteractionPolicy
@@ -418,6 +409,46 @@ draw.on('complete', ({ element }) => {
     refresh();
   }
 };
+
+function drawStyle(type: ShapeType): StyleSpec {
+  if (type === 'callout') {
+    return {
+      strokes: [{ color: '#2563eb', width: 3, lineDash: [10, 6], lineCap: 'round', lineJoin: 'round' }],
+      fill: { type: 'solid', color: 'rgba(255, 255, 255, 0.94)' },
+      text: {
+        text: 'Callout 两点绘制：先定位 anchor，再定位文本框中心；文字自动换行',
+        maxWidth: 220,
+        padding: [12, 16, 12, 16],
+        fontSize: 16,
+        fill: { type: 'solid', color: '#0f172a' }
+      }
+    };
+  }
+  if (type === 'rectangle-flag' || type === 'triangle-flag') {
+    return {
+      flag: { sizeMode: 'map' },
+      strokes: [{ color: '#2563eb', width: 3, lineJoin: 'round' }],
+      fill: { type: 'solid', color: 'rgba(219, 234, 254, 0.94)' },
+      text: {
+        text: `${type}：旗面内自动换行；超过可见行后显示省略号`,
+        padding: [8, 12, 8, 12],
+        fontSize: 15,
+        fill: { type: 'solid', color: '#0f172a' }
+      }
+    };
+  }
+  return {
+    strokes: [{ color: '#2563eb', width: 3, lineDash: [10, 6], lineCap: 'round', lineJoin: 'round' }],
+    fill: { type: 'solid', color: 'rgba(37, 99, 235, 0.2)' },
+    symbol: {
+      type: 'circle',
+      radius: 7,
+      fill: { type: 'solid', color: '#2563eb' },
+      stroke: { color: '#ffffff', width: 2 }
+    },
+    text: { text: type, fontSize: 12, fill: { type: 'solid', color: '#0f172a' }, offsetY: -16 }
+  };
+}
 
 function requireCurrentElement(element: Element | undefined, id: string): Element {
   if (element === undefined) throw new Error(`元素 ${id} 已不存在，请重置场景`);

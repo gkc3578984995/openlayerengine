@@ -16,6 +16,7 @@ const anchors = [
   { id: 'example-shape-catalog', label: '全部内置 Shape（逐个放大）' },
   { id: 'shape-catalog', label: '类型与控制点规则' },
   { id: 'callout-sizing', label: 'Callout 尺寸模式' },
+  { id: 'flag-layout', label: '旗帜尺寸、文字与编辑' },
   { id: 'coordinates', label: '输入、状态与单位' },
   { id: 'api-values', label: '运行时类型列表' },
   { id: 'api', label: '完整 API' }
@@ -61,6 +62,19 @@ const calloutModeRows = [
   }
 ];
 
+const flagModeRows = [
+  {
+    mode: "省略 / 'map'",
+    behavior: '默认模式；旗帜保持屏幕正向，旗面、旗杆、文字、padding 与普通描边按地图分辨率同比缩放，地图空间尺度保持稳定',
+    state: '不改写 size 或 referenceResolution'
+  },
+  {
+    mode: "'screen'",
+    behavior: '完整旗帜同样保持屏幕正向，并固定 CSS 像素尺寸；地图缩放或旋转不改变视觉大小与朝向',
+    state: '只改变 Style，随时可无损切回 map'
+  }
+];
+
 const apiTypes = ['ShapeType', 'ShapeInput', 'ShapeState'] as const;
 const runtimeApi = ['shapeTypes'] as const;
 </script>
@@ -79,9 +93,9 @@ const runtimeApi = ['shapeTypes'] as const;
         <p>
           只需在
           <ApiReference kind="type" to="/api/types#api-type-shape-input">ShapeInput</ApiReference>
-          中选择 <code>type</code> 并提供完整控制点。读取 Element 时会得到规范化的
-          <ApiReference kind="type" to="/api/types#api-type-shape-state">ShapeState</ApiReference>， 业务 Shape 名称不会因为最终渲染成 Polygon 或 LineString
-          而改变。
+          中选择 <code>type</code> 并提供对应的完整输入。普通图形使用 <code>controlPoints</code>，Circle、Callout 与两种 Flag 使用各自的判别字段。读取 Element
+          时会得到规范化的 <ApiReference kind="type" to="/api/types#api-type-shape-state">ShapeState</ApiReference>， 业务 Shape 名称不会因为最终渲染成 Polygon
+          或 LineString 而改变。
         </p>
         <el-alert type="info" :closable="false" show-icon title="Point 的外观由 Style 决定">
           普通圆点与图标标牌都使用 <code>geometry.type: 'point'</code>；通过
@@ -101,7 +115,8 @@ const runtimeApi = ['shapeTypes'] as const;
               同时展示范围角点、最终轮廓点、规范控制点以及 Circle 的圆心和双单位半径，并实际调用
               <ApiReference kind="method" to="/components/core/view#api-method-to-geographic-coordinates">earth.view.toGeographicCoordinates()</ApiReference>
               把一个 View Coordinate 转回经纬度。面箭头展示的是最终 polygon ring，不是绘制时的控制点；Callout 的静态几何详情只返回
-              <code>[anchor, center]</code> 骨架，框体、尾巴和自动换行属于当前 View 的展示结果。
+              <code>[anchor, center]</code> 骨架。两种 Flag 只返回 <code>[poleBase, 派生尺寸点]</code> 的零旋转基准骨架；旗面 Polygon、旗杆
+              LineString、文字换行与省略均属于当前 View 的组合展示结果。
             </p>
           </template>
           <template #preview><ShapesDemo /></template>
@@ -133,11 +148,49 @@ const runtimeApi = ['shapeTypes'] as const;
           <el-table-column prop="behavior" label="展示行为" min-width="360" />
           <el-table-column prop="state" label="状态边界" min-width="240" />
         </el-table>
-        <el-alert type="info" :closable="false" show-icon title="缩放或旋转期间只门控 Callout 文字">
-          持久 Callout 在连续缩放或旋转开始时暂时隐藏独立文字层，其中包括框体中心文字和可选的 <code>linework.inlineText</code>；View
-          稳定后仅按最终分辨率重排一次，并在下一帧恢复。框体、尾巴与 Linework paint 继续复用 OpenLayers 缓存，普通业务 VectorLayer
+        <el-alert type="info" :closable="false" show-icon title="缩放或旋转期间只门控文本注记文字">
+          持久 Callout 与 Flag 在连续缩放或旋转开始时暂时隐藏独立文字层；Callout 的可选 <code>linework.inlineText</code> 也在其中。View
+          稳定后仅按最终分辨率重排一次，并在下一帧恢复。Callout 框体/尾巴、Flag 旗面/旗杆与其他 paint 继续复用 OpenLayers 缓存，普通业务 VectorLayer
           不会因此开启持续刷新；纯平移不会触发文字门控。
         </el-alert>
+      </section>
+
+      <section id="flag-layout" class="doc-prose">
+        <h2 class="doc-h2">旗帜尺寸、文字与编辑</h2>
+        <p>
+          <code>rectangle-flag</code> 与 <code>triangle-flag</code> 都使用 <code>poleBase + size + referenceResolution</code>。
+          <code>poleBase</code> 是旗杆底部；<code>size[0]</code> 是非零有符号旗面宽度，正值向右、负值向左；<code>size[1]</code>
+          是正杆高。旗面固定占旗杆上半段，因此旗面高度始终是杆高的一半。<code>size</code> 的两个分量都是 <code>referenceResolution</code> 下的逻辑 CSS px。
+        </p>
+        <p>
+          写入 <ApiReference kind="type" to="/api/types#api-type-shape-input">ShapeInput</ApiReference> 时通常省略
+          <code>referenceResolution</code>：引擎会在首次物化时从 View 捕获，更新时省略则保留原值。通过
+          <ApiReference kind="property" to="/api/types#api-type-style-spec-property-flag">StyleSpec.flag</ApiReference> 的
+          <ApiReference kind="type" to="/api/types#api-type-flag-size-mode">FlagSizeMode</ApiReference> 选择展示模式：
+        </p>
+        <el-table :data="flagModeRows" border>
+          <el-table-column prop="mode" label="sizeMode" min-width="150" />
+          <el-table-column prop="behavior" label="展示行为" min-width="360" />
+          <el-table-column prop="state" label="状态边界" min-width="240" />
+        </el-table>
+        <el-alert type="info" :closable="false" show-icon title="旗帜必须提供结构化文字">
+          两种 Flag 必须使用结构化 <code>StyleSpec.text.text</code>，不接受 nativeStyle 或
+          Linework。文字只在旗面安全区内布局：先自动换行，仍超出时在最后一条可见行显示省略号；若安全区连省略号都无法容纳，则暂不显示文字。换行、截断和当前 View
+          下的组合展示不会改写 Store 中的原始文字、<code>size</code> 或业务 ShapeType。
+        </el-alert>
+        <el-descriptions :column="1" border>
+          <el-descriptions-item label="Draw">第 1 点确定 poleBase；第 2 点同时确定有符号宽度与正杆高，随后自动完成。</el-descriptions-item>
+          <el-descriptions-item label="Edit · p0">
+            拖动杆底时固定拖拽开始前的派生 p1，重新计算 <code>poleBase</code> 与 <code>size</code>；这不是整体移动。
+          </el-descriptions-item>
+          <el-descriptions-item label="Edit · p1">固定 p0，只调整有符号宽度与杆高；不提供控制点插入或删除。</el-descriptions-item>
+          <el-descriptions-item label="Transform"
+            >外包框仅支持整体平移；旋转、缩放和拉伸均不可用。整体移动旗帜应使用 Transform translate。</el-descriptions-item
+          >
+          <el-descriptions-item label="展示与静态几何">
+            适配层内部以非递归组合展示旗面 Polygon、旗杆 Polyline 与一份文字；公共 <code>geometryDetails</code> 仍返回两点零旋转基准骨架，不暴露内部组合类型。
+          </el-descriptions-item>
+        </el-descriptions>
       </section>
 
       <section id="coordinates" class="doc-prose">
@@ -150,6 +203,10 @@ const runtimeApi = ['shapeTypes'] as const;
             使用 <code>type + anchor + center + size</code>；两个坐标使用当前 View 投影，<code>size</code> 是基准分辨率下的 <code>[width, height]</code> 逻辑
             CSS 像素。直接创建时传正尺寸，Draw 会从文字自动计算初始尺寸；<code>referenceResolution</code>
             通常省略并交由引擎物化。
+          </el-descriptions-item>
+          <el-descriptions-item label="矩形旗 / 三角旗">
+            使用 <code>type + poleBase + size</code>；<code>size</code> 是基准分辨率下的 <code>[signedWidth, poleHeight]</code> 逻辑 CSS px，宽度不得为
+            0、杆高必须为正，<code>referenceResolution</code> 通常由引擎物化。
           </el-descriptions-item>
           <el-descriptions-item label="闭合面">控制点无需重复首点；规范状态不会保存重复的闭合点。</el-descriptions-item>
           <el-descriptions-item label="完整性">elements.add() 只接受完整输入；交互式收集控制点、自动补点和结束规则归属 DrawService。</el-descriptions-item>
@@ -164,7 +221,7 @@ const runtimeApi = ['shapeTypes'] as const;
       <PublicApiSection
         :type-names="apiTypes"
         :runtime-names="runtimeApi"
-        description="完整展开 ShapeType、Circle、Callout 与普通 controlPoints 输入和状态分支，以及 shapeTypes 的运行时导出。"
+        description="完整展开 ShapeType、Circle、Callout、Flag 与普通 controlPoints 输入和状态分支，以及 shapeTypes 的运行时导出。"
       />
     </article>
 

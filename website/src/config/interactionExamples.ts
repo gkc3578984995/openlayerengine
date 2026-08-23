@@ -1,6 +1,7 @@
 import type { ShapeType } from '@vrsim/earth-engine-ol';
 
-export type InteractionTargetId = 'point-icon' | 'polyline' | 'polygon' | 'circle' | 'rectangle' | 'callout' | 'tailed-attack-arrow';
+export type InteractionTargetId =
+  'point-icon' | 'polyline' | 'polygon' | 'circle' | 'rectangle' | 'callout' | 'rectangle-flag' | 'triangle-flag' | 'tailed-attack-arrow';
 
 export interface InteractionTargetExample {
   readonly id: InteractionTargetId;
@@ -67,6 +68,22 @@ export const interactionTargetExamples: readonly InteractionTargetExample[] = Ob
     label: '文本标注框 Callout',
     type: 'callout',
     description: 'Transform 外包框模式只允许整体平移；工具栏可切换 Edit，复用 anchor、8 个 resize 与只移动框体的 center 控制点。',
+    edit: Object.freeze({ move: true, insert: false, remove: false }),
+    transform: Object.freeze({ translate: true, rotate: false, scale: false, vertex: true })
+  }),
+  Object.freeze({
+    id: 'rectangle-flag',
+    label: '矩形旗 Rectangle Flag',
+    type: 'rectangle-flag',
+    description: 'Transform 仅整体平移；Edit 的 p0 固定原派生 p1 后重算，p1 固定 p0 调整宽度与杆高。',
+    edit: Object.freeze({ move: true, insert: false, remove: false }),
+    transform: Object.freeze({ translate: true, rotate: false, scale: false, vertex: true })
+  }),
+  Object.freeze({
+    id: 'triangle-flag',
+    label: '三角旗 Triangle Flag',
+    type: 'triangle-flag',
+    description: '负宽可把旗面翻到左侧；Transform 仅整体平移，Edit 只提供 p0 与 p1 两个控制点。',
     edit: Object.freeze({ move: true, insert: false, remove: false }),
     transform: Object.freeze({ translate: true, rotate: false, scale: false, vertex: true })
   }),

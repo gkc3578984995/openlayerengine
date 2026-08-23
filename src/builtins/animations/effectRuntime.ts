@@ -33,8 +33,7 @@ export function assertStructuredPresentation(target: AnimationTargetProfile): vo
 /** 校验目标最终渲染为非退化闭合面。 */
 export function assertClosedSurface(target: AnimationTargetProfile): void {
   assertStructuredPresentation(target);
-  if (target.geometry.type === 'circle' && Number.isFinite(target.geometry.radius) && target.geometry.radius > 0) return;
-  if (target.geometry.type === 'polygon' && target.geometry.coordinates.some(nonDegenerateRing)) return;
+  if (hasClosedSurface(target.geometry)) return;
   throw new CapabilityError('Animation requires non-degenerate closed-surface render geometry');
 }
 
@@ -111,6 +110,13 @@ function nonDegenerateRing(ring: readonly (readonly number[])[]): boolean {
     area += ring[index][0] * next[1] - next[0] * ring[index][1];
   }
   return Number.isFinite(area) && Math.abs(area) > Number.EPSILON;
+}
+
+function hasClosedSurface(geometry: AnimationTargetProfile['geometry']): boolean {
+  if (geometry.type === 'circle') return Number.isFinite(geometry.radius) && geometry.radius > 0;
+  if (geometry.type === 'polygon') return geometry.coordinates.some(nonDegenerateRing);
+  if (geometry.type === 'geometry-collection') return geometry.children.some(hasClosedSurface);
+  return false;
 }
 
 function finiteCoordinate(value: readonly number[]): boolean {

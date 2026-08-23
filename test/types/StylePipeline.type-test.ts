@@ -1,7 +1,7 @@
 import type { StyleLike } from 'ol/style/Style.js';
 import { lineStyles } from '../../src/builtins/styles/lineStyles.js';
 import type { ElementSelector } from '../../src/core/element/types.js';
-import type { CalloutSizeMode, CalloutStyleSpec, StylePatch, StyleSpec } from '../../src/core/style/types.js';
+import type { CalloutSizeMode, CalloutStyleSpec, FlagSizeMode, FlagStyleSpec, StylePatch, StyleSpec } from '../../src/core/style/types.js';
 import type { StyleInput, StyleService } from '../../src/facade/styleTypes.js';
 
 const complete: StyleSpec = {
@@ -72,6 +72,7 @@ const complete: StyleSpec = {
   },
   decorations: [{ type: 'arrow', placement: 'repeat', offset: 4, spacing: 20 }],
   callout: { sizeMode: 'screen' },
+  flag: { sizeMode: 'map' },
   zIndex: 2
 };
 
@@ -96,6 +97,7 @@ const deepPatch: StylePatch = {
   strokes: [{ color: '#f00' }],
   decorations: [],
   callout: { sizeMode: 'map' },
+  flag: { sizeMode: 'screen' },
   zIndex: undefined
 };
 
@@ -107,6 +109,7 @@ const deletingBranches: StylePatch = {
   decorations: undefined,
   linework: undefined,
   callout: undefined,
+  flag: undefined,
   zIndex: undefined
 };
 
@@ -119,7 +122,8 @@ const deletingOptionalFields: StylePatch = {
     backgroundStroke: undefined,
     padding: undefined
   },
-  callout: { sizeMode: undefined }
+  callout: { sizeMode: undefined },
+  flag: { sizeMode: undefined }
 };
 
 const replaceDiscriminators: StylePatch = {
@@ -145,6 +149,8 @@ const repeatedCenterGlyphStyle = lineStyles.polyline({ decoration: { type: 'cent
 const replaceLinework: StylePatch = { linework: polygonLineworkStyle.linework };
 const calloutMode: CalloutSizeMode = 'map';
 const calloutStyle: CalloutStyleSpec = { sizeMode: 'screen' };
+const flagMode: FlagSizeMode = 'screen';
+const flagStyle: FlagStyleSpec = { sizeMode: 'map' };
 
 declare const nativeStyle: StyleLike;
 const inputs: StyleInput[] = [complete, { nativeStyle }];
@@ -171,6 +177,8 @@ const invalidInput: StyleInput = nativeStyle;
 const invalidMixedSymbolPatch: StylePatch = { symbol: { radius: 6, scale: 2 } };
 // @ts-expect-error Callout only supports map-relative or screen-relative sizing
 const invalidCalloutSizeMode: StylePatch = { callout: { sizeMode: 'viewport' } };
+// @ts-expect-error flags only support map-relative or screen-relative sizing
+const invalidFlagSizeMode: StylePatch = { flag: { sizeMode: 'viewport' } };
 // @ts-expect-error native input cannot also contain structured style fields
 const invalidMixedNativeInput: StyleInput = { nativeStyle, zIndex: 2 };
 // @ts-expect-error native input cannot also contain a structured symbol
@@ -204,6 +212,7 @@ void [
   invalidInput,
   invalidMixedSymbolPatch,
   invalidCalloutSizeMode,
+  invalidFlagSizeMode,
   invalidMixedNativeInput,
   invalidNativeSymbolInput,
   lineworkStyle,
@@ -211,6 +220,8 @@ void [
   repeatedCenterGlyphStyle,
   calloutMode,
   calloutStyle,
+  flagMode,
+  flagStyle,
   replaceLinework,
   runtimeRejectedDoubleTrackCaps,
   runtimeRejectedDecorationOnly,

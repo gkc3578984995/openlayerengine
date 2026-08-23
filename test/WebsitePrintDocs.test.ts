@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { shapeTypes } from '../src/core/shape/types.js';
 import {
   createPrintElementExamples,
+  PRINT_AUTOMATIC_LEGEND_EXCLUDED_SHAPE_TYPES,
   PRINT_AUTOMATIC_LEGEND_ITEM_COUNT,
   PRINT_IMAGE_ELEMENT_COUNT,
   PRINT_SPRITE_ICON_SOURCE,
@@ -55,6 +56,8 @@ describe('website Print documentation', () => {
     expect(view).toContain('切回跟随 Element');
     expect(view).toContain('拖拽期间只更新选框、遮罩和 Tooltip');
     expect(view).toContain('松开指针后才按最终范围生成一次草稿预览');
+    expect(view).toContain('场景共 25 个');
+    expect(view).toContain('自动图例仍为 22 项');
   });
 
   it('runs the public open and headless APIs only after an explicit user action', async () => {
@@ -90,14 +93,19 @@ describe('website Print documentation', () => {
     const examples = createPrintElementExamples([0, 0]);
     const shapes = examples.filter((example) => example.role === 'shape');
     const images = examples.filter((example) => example.role === 'image');
-    const automaticLegendExamples = examples.filter((example) => example.shapeType !== 'callout');
+    const excluded = new Set(PRINT_AUTOMATIC_LEGEND_EXCLUDED_SHAPE_TYPES);
+    const automaticLegendExamples = examples.filter(
+      (example) => !excluded.has(example.shapeType as (typeof PRINT_AUTOMATIC_LEGEND_EXCLUDED_SHAPE_TYPES)[number])
+    );
 
     expect(examples).toHaveLength(PRINT_STRUCTURED_ELEMENT_COUNT);
+    expect(PRINT_STRUCTURED_ELEMENT_COUNT).toBe(25);
+    expect(shapeTypes).toHaveLength(23);
     expect(shapes.map((example) => example.shapeType)).toEqual(shapeTypes);
     expect(images).toHaveLength(PRINT_IMAGE_ELEMENT_COUNT);
     expect(automaticLegendExamples).toHaveLength(PRINT_AUTOMATIC_LEGEND_ITEM_COUNT);
-    expect(PRINT_AUTOMATIC_LEGEND_ITEM_COUNT).toBe(shapeTypes.filter((shapeType) => shapeType !== 'callout').length + PRINT_IMAGE_ELEMENT_COUNT);
-    expect(examples.filter((example) => example.shapeType === 'callout')).toHaveLength(1);
+    expect(PRINT_AUTOMATIC_LEGEND_ITEM_COUNT).toBe(22);
+    for (const type of PRINT_AUTOMATIC_LEGEND_EXCLUDED_SHAPE_TYPES) expect(examples.filter((example) => example.shapeType === type)).toHaveLength(1);
     expect(PRINT_SPRITE_ICON_SOURCE).toMatch(/^data:image\/svg\+xml,/u);
     for (const image of images) {
       expect(image.style.symbol?.type).toBe('icon');
@@ -117,6 +125,13 @@ describe('website Print documentation', () => {
     ).toBe(true);
     expect(styles.some((style) => style.text !== undefined)).toBe(true);
     expect(styles.some((style) => style.callout !== undefined)).toBe(true);
+    expect(styles.filter((style) => style.flag !== undefined)).toHaveLength(2);
+    for (const type of ['rectangle-flag', 'triangle-flag'] as const) {
+      const flag = examples.find((example) => example.shapeType === type);
+      expect(flag?.style.flag).toEqual({ sizeMode: 'screen' });
+      expect(flag?.style.text?.text).toBeTruthy();
+      expect(flag?.style.linework).toBeUndefined();
+    }
     expect(styles.some((style) => style.zIndex !== undefined)).toBe(true);
 
     const patterns = new Set(
@@ -224,13 +239,13 @@ describe('website Print documentation', () => {
       '2026-07-27',
       '城市运行中心',
       '内置图形与样式总览',
-      '21 种 ShapeType 与图片符号',
+      '23 种 ShapeType 与图片符号',
       '图例',
-      '21 种 ShapeType 全部可见',
+      '23 种 ShapeType 全部可见',
       '两个自包含图片 Point',
       '纯色与五种 PatternFill',
       '多描边、Decoration 与 Linework',
-      '自动图例 {{ PRINT_AUTOMATIC_LEGEND_ITEM_COUNT }} 项（Callout 不入图例）',
+      '自动图例 {{ PRINT_AUTOMATIC_LEGEND_ITEM_COUNT }} 项（Callout 与两种 Flag 不入图例）',
       '1∶500,000',
       'N ↑'
     ]) {

@@ -61,6 +61,46 @@ describe('AnimationManager effect composition', () => {
     fade.stop();
   });
 
+  it.each(['rectangle-flag', 'triangle-flag'] as const)('composes whole-element effects against the final %s collection presentation', (type) => {
+    const flag = flagElement('flag', type);
+    const { manager, render } = createAnimationHarness([flag]);
+    const blink = manager.play({ id: flag.id }, { type: 'blink', channel: 'blink', periodMs: 800, dutyCycle: 0.5, minOpacity: 0.25, maxOpacity: 0.8 });
+    const fade = manager.play({ id: flag.id }, { type: 'fade', channel: 'fade', direction: 'out', durationMs: 1000, easing: 'linear' });
+    const highlight = manager.play({ id: flag.id }, { type: 'highlight', channel: 'highlight', mode: 'steady' });
+    const alert = manager.play({ id: flag.id }, { type: 'alert', channel: 'alert', periodMs: 1000, repeat: true });
+
+    const contribution = onlyContribution(render.frame('default', 120));
+    const geometry = contribution.value.presentation?.geometry;
+    expect(geometry).toMatchObject({
+      type: 'geometry-collection',
+      children: [{ type: 'polygon' }, { type: 'polyline' }],
+      label: { text: expect.any(String) }
+    });
+    expect(contribution.value.primitives?.map(({ slotKey }) => slotKey)).toEqual([
+      'highlight/highlight-fill',
+      'highlight/highlight-stroke',
+      'alert/alert-fill',
+      'alert/alert-stroke',
+      'alert/alert-glow'
+    ]);
+
+    blink.stop();
+    fade.stop();
+    highlight.stop();
+    alert.stop();
+  });
+
+  it.each([{ type: 'grow' as const }, { type: 'radar-scan' as const }, { type: 'center-spread' as const }, { type: 'path-travel' as const }])(
+    'rejects $type for flags without a reveal, radial, or path provider',
+    (animation) => {
+      const flag = flagElement('flag', 'rectangle-flag');
+      const { manager } = createAnimationHarness([flag]);
+
+      expect(() => manager.play({ id: flag.id }, animation)).toThrowError(CapabilityError);
+      expect(manager.activeCount).toBe(0);
+    }
+  );
+
   it('invalidates and rebinds an active Callout animation after a presentation revision', () => {
     let shiftX = 0;
     let listener: (() => void) | undefined;
@@ -858,6 +898,23 @@ function calloutElement(id: string): ElementState {
       fill: { type: 'solid', color: '#ffffff' },
       strokes: [{ color: '#222222', width: 2 }],
       text: { text: '第一行\n第二行', padding: [8, 12, 8, 12] }
+    },
+    module: 'labels',
+    layerId: 'default',
+    visible: true
+  };
+}
+
+function flagElement(id: string, type: 'rectangle-flag' | 'triangle-flag'): ElementState {
+  return {
+    id,
+    type,
+    geometry: { type, poleBase: [0, 120], size: [160, 180], referenceResolution: 1 },
+    style: {
+      flag: { sizeMode: 'map' },
+      fill: { type: 'solid', color: '#ffffff' },
+      strokes: [{ color: '#222222', width: 2 }],
+      text: { text: '旗帜标绘文本', padding: [8, 12, 8, 12] }
     },
     module: 'labels',
     layerId: 'default',

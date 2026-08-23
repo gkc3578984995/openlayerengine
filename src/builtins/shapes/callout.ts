@@ -15,9 +15,9 @@ import { requireCalloutSizeMode as requireCompatibleCalloutSizeMode, requireCall
 import { lineworkClosedInwardInsetPx } from '../../core/style/lineworkCasing.js';
 import { cloneCoordinate, getOwnDataValue, getPlainDataRecord, immutableSet, normalizeCoordinate, normalizeCoordinateArray } from './definition.js';
 import { builtinShapeLegendProfile } from './legend.js';
+import { createShapeTextMetrics, splitGraphemes, wrapText } from './textLayout.js';
 
 const defaultMaxTextWidth = 240;
-const defaultPadding = Object.freeze([8, 12, 8, 12] as const);
 const minimumFrameWidth = 40;
 const tailHalfBase = 10;
 
@@ -244,11 +244,7 @@ function moveCalloutHandle(
 }
 
 function layoutText(requestedWidth: number, requestedHeight: number, style: StyleSpec, text: TextSpec, context: ShapePresentationContext): TextLayout {
-  const font = composeFont(text);
-  const fontSize = fontPixelSize(text, font);
-  const measuredHeight = context.measureTextHeight(font);
-  const lineHeight = Number.isFinite(measuredHeight) && measuredHeight > 0 ? measuredHeight : Math.max(1, fontSize * 1.2);
-  const padding = normalizePadding(text.padding);
+  const { font, fontSize, lineHeight, padding, measure } = createShapeTextMetrics(text, context, 'Callout');
   const frameInset = Math.max(
     0,
     ...(style.strokes ?? []).map((stroke) => {
@@ -259,7 +255,6 @@ function layoutText(requestedWidth: number, requestedHeight: number, style: Styl
   );
   const textStrokeWidth = text.stroke === undefined ? 0 : (text.stroke.width ?? 1);
   const inset = frameInset + (Number.isFinite(textStrokeWidth) ? Math.max(0, textStrokeWidth / 2) : 0);
-  const measure = (value: string): number => safeTextWidth(context.measureTextWidth(font, value), value, fontSize);
   const graphemes = splitGraphemes(text.text.replaceAll('\r\n', '\n'));
   const widestGrapheme = graphemes.reduce((width, grapheme) => Math.max(width, measure(grapheme)), fontSize);
   const horizontal = padding[1] + padding[3] + inset * 2;
@@ -302,89 +297,6 @@ function calloutVisualScale(state: CalloutState, style: ElementStyleState, conte
   const visualScale = state.referenceResolution / currentResolution;
   if (!Number.isFinite(visualScale) || visualScale <= 0) throw new InvalidArgumentError('Callout visual scale must be positive and finite');
   return visualScale;
-}
-
-function composeFont(text: TextSpec): string {
-  const split = text.fontFamily !== undefined || text.fontSize !== undefined || text.fontWeight !== undefined || text.fontStyle !== undefined;
-  if (!split && text.font !== undefined && text.font.trim().length > 0) return text.font;
-  const fontStyle = text.fontStyle ?? 'normal';
-  const fontWeight = text.fontWeight ?? 'normal';
-  const fontSize = typeof text.fontSize === 'number' ? `${text.fontSize}px` : (text.fontSize ?? '10px');
-  const fontFamily = text.fontFamily ?? 'sans-serif';
-  return `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
-}
-
-function fontPixelSize(text: TextSpec, font: string): number {
-  if (typeof text.fontSize === 'number' && Number.isFinite(text.fontSize) && text.fontSize > 0) return text.fontSize;
-  const source = typeof text.fontSize === 'string' ? text.fontSize : font;
-  const match = /(?:^|\s)(\d+(?:\.\d+)?)px(?:\s|\/|$)/i.exec(source);
-  const parsed = match === null ? Number.NaN : Number(match[1]);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 10;
-}
-
-function normalizePadding(input: readonly number[] | undefined): readonly [number, number, number, number] {
-  if (input === undefined) return defaultPadding;
-  if (input.length !== 4 || input.some((value) => !Number.isFinite(value) || value < 0)) {
-    throw new InvalidArgumentError('Callout text padding must contain four non-negative finite values');
-  }
-  return Object.freeze([input[0], input[1], input[2], input[3]]);
-}
-
-function wrapText(input: string, maxWidth: number, measure: (text: string) => number): string[] {
-  const normalized = input.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-  const lines: string[] = [];
-  for (const paragraph of normalized.split('\n')) {
-    const tokens = wordTokens(paragraph);
-    let current = '';
-    for (const token of tokens) {
-      const candidate = current + token;
-      if (measure(candidate) <= maxWidth) {
-        current = candidate;
-        continue;
-      }
-      if (current.length > 0) lines.push(current.trimEnd());
-      current = '';
-      const remainder = token.trimStart();
-      if (remainder.length === 0) continue;
-      if (measure(remainder) <= maxWidth) {
-        current = remainder;
-        continue;
-      }
-      for (const grapheme of splitGraphemes(remainder)) {
-        const next = current + grapheme;
-        if (current.length > 0 && measure(next) > maxWidth) {
-          lines.push(current);
-          current = grapheme;
-        } else {
-          current = next;
-        }
-      }
-    }
-    lines.push(current.trimEnd());
-  }
-  return lines.length === 0 ? [''] : lines;
-}
-
-function wordTokens(value: string): string[] {
-  if (value.length === 0) return [];
-  const segments = value.match(
-    /\s+|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu
-  );
-  return segments ?? splitGraphemes(value);
-}
-
-function splitGraphemes(value: string): string[] {
-  const Segmenter = (Intl as typeof Intl & { Segmenter?: new (...args: never[]) => { segment(input: string): Iterable<{ segment: string }> } }).Segmenter;
-  if (Segmenter !== undefined) {
-    const segmenter = new Segmenter(undefined as never, { granularity: 'grapheme' } as never);
-    return [...segmenter.segment(value)].map(({ segment }) => segment);
-  }
-  return Array.from(value);
-}
-
-function safeTextWidth(measured: number, value: string, fontSize: number): number {
-  if (Number.isFinite(measured) && measured >= 0) return measured;
-  return splitGraphemes(value).reduce((sum, grapheme) => sum + (/\s/u.test(grapheme) ? fontSize * 0.35 : fontSize), 0);
 }
 
 function frameBounds(center: Pixel, width: number, height: number): FrameBounds {

@@ -216,7 +216,10 @@ const runtimeApi = ['lineStyles'] as const;
           <el-descriptions-item label="lineStyles.polygon()"
             >polygon、ellipse、全部面箭头、rectangle、triangle、equilateral-triangle、assemble-polygon、closed-curve-polygon、sector、lune-polygon、callout。</el-descriptions-item
           >
-          <el-descriptions-item label="不支持">point 与 circle 没有路径轮廓声明，不能应用 linework。</el-descriptions-item>
+          <el-descriptions-item label="不支持">
+            point 与 circle 没有路径轮廓声明；rectangle-flag 与 triangle-flag 的旗面/旗杆属于组合展示，也不声明 <code>pathContour</code>。它们均不能应用
+            linework。
+          </el-descriptions-item>
           <el-descriptions-item label="Polygon 规则">只装饰最终 Polygon 的外环；重复内容在闭合缝两侧保持固定间距，并把余量集中在缝处。</el-descriptions-item>
           <el-descriptions-item label="Callout 规则">
             Linework 沿框体与可见尾巴组成的最终闭合外环布局；<code>inlineText</code> 沿该周长显示，与框体中心必需的顶层 <code>text</code>

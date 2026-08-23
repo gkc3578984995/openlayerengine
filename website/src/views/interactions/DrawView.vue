@@ -106,6 +106,13 @@ const apiMembers = { DrawService: ['start', 'query', 'clear'] } as const;
           <code>style.text.text</code>、字体、padding 与 <code>text.maxWidth</code> 计算；原始文字不会被换行结果覆盖。首次形成完整草稿时会从当前 View 自动捕获
           <code>referenceResolution</code>，同一草稿的预览、撤销重做和提交始终复用它，调用方通常无需传入。
         </el-alert>
+        <el-alert type="info" :closable="false" show-icon title="矩形旗与三角旗也固定使用两次点击">
+          第一次点击确定旗杆底部 <code>p0 / poleBase</code>，第二次点击确定派生尺寸点
+          <code>p1</code>：屏幕水平差决定有符号旗面宽度，正值向右、负值向左；从杆底向上的屏幕差决定正杆高。两点齐全后自动完成，旗面高度固定为杆高的一半。Flag
+          必须提供结构化
+          <ApiReference kind="property" to="/api/types#api-type-style-spec-property-text">StyleSpec.text</ApiReference>；首次形成完整草稿时同样捕获
+          <code>referenceResolution</code>。
+        </el-alert>
       </section>
 
       <section id="result-options" class="doc-prose">
@@ -160,7 +167,8 @@ const apiMembers = { DrawService: ['start', 'query', 'clear'] } as const;
               选择“文本标注框”即可实测 <code>anchor + center</code> 两点 Draw，示例同时提供顶层 <code>fill</code>/<code>strokes</code> 和
               <code>text.maxWidth</code> 自动换行样式。示例省略
               <ApiReference kind="property" to="/api/types#api-type-style-spec-property-callout">StyleSpec.callout</ApiReference>，因此使用默认
-              <code>sizeMode: 'map'</code>，完整 Callout 会随地图缩放；固定屏幕尺寸可显式设置 <code>'screen'</code>。
+              <code>sizeMode: 'map'</code>，完整 Callout 会随地图缩放；固定屏幕尺寸可显式设置 <code>'screen'</code>。 选择“矩形旗”或“三角旗”可实测
+              <code>poleBase + size</code> 两点 Draw；示例提供必需的结构化文字，旗面不足时会自动换行并在最后一条可见行显示省略号。
             </p>
           </template>
           <template #preview><DrawSessionDemo ref="drawSessionDemoRef" /></template>

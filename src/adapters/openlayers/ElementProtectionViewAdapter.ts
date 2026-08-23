@@ -2,6 +2,7 @@ import type Collection from 'ol/Collection.js';
 import Feature, { type FeatureLike } from 'ol/Feature.js';
 import Circle from 'ol/geom/Circle.js';
 import Geometry from 'ol/geom/Geometry.js';
+import GeometryCollection from 'ol/geom/GeometryCollection.js';
 import LineString from 'ol/geom/LineString.js';
 import Point from 'ol/geom/Point.js';
 import Polygon from 'ol/geom/Polygon.js';
@@ -190,7 +191,7 @@ export class ElementProtectionViewAdapter implements ElementProtectionViewPort {
   #createRecord(
     element: Readonly<ElementState>,
     protection: ElementProtectionState,
-    rendered: ReturnType<GeometryCodec['render']>,
+    rendered: ReturnType<GeometryCodec['present']>,
     compiledBaseStyle: StyleLike,
     bucket: ProtectionLayerBucket
   ): void {
@@ -668,6 +669,11 @@ function representativeCoordinate(geometry: Geometry | undefined): Coordinate | 
     const center = geometry.getCenter();
     const offset = geometry.getRadius() / Math.SQRT2;
     coordinate = [center[0] + offset, center[1] + offset];
+  } else if (geometry instanceof GeometryCollection) {
+    for (const child of geometry.getGeometries()) {
+      const representative = representativeCoordinate(child);
+      if (representative !== undefined) return representative;
+    }
   }
   if (coordinate === undefined || coordinate.length < 2 || !Number.isFinite(coordinate[0]) || !Number.isFinite(coordinate[1])) return undefined;
   return Object.freeze([coordinate[0], coordinate[1]]);

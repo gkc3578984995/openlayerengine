@@ -1,6 +1,6 @@
 import type { Coordinate } from '../common/types.js';
 import type { PreparedWorldEdit } from '../common/worldWrap.js';
-import type { ControlPointHandle, ControlPointInsertion, RenderGeometryState } from '../shape/types.js';
+import type { ControlPointHandle, ControlPointInsertion, PresentationGeometryState } from '../shape/types.js';
 import type { ElementStyleState } from '../style/types.js';
 
 /**
@@ -51,7 +51,7 @@ export interface EditInteractionSpec {
  */
 export interface EditInteractionRenderState {
   /** 当前工作几何的渲染快照。 */
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   /** 当前 Element 样式快照。 */
   readonly style: ElementStyleState;
   /** 控制点与插入点的完整命中测试快照。 */

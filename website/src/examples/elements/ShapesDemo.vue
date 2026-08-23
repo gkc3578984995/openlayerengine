@@ -25,6 +25,7 @@ const GUIDE_LAYER_ID = 'shape-preview-guides';
 const PREVIEW_SCALE = 30_000;
 const PREVIEW_ZOOM = 8.1;
 const DEFAULT_SHAPE: ShapeType = 'polygon';
+const isFlagType = (type: ShapeType): type is 'rectangle-flag' | 'triangle-flag' => type === 'rectangle-flag' || type === 'triangle-flag';
 
 type CatalogGroupFilter = 'all' | ShapeExampleGroupId;
 
@@ -171,6 +172,28 @@ earth.elements.add({
 });`;
   }
 
+  if (isFlagType(selectedType.value)) {
+    return `const poleBase = earth.view.toProjectedCoordinates([116.4074, 39.8942]);
+
+earth.elements.add({
+  geometry: {
+    type: '${selectedType.value}',
+    poleBase,
+    size: [${selectedType.value === 'rectangle-flag' ? 220 : -220}, 180] // [有符号旗面宽度, 正杆高]，基准分辨率下的逻辑 CSS px
+  },
+  style: {
+    flag: { sizeMode: 'map' }, // 默认值；改为 'screen' 可固定屏幕尺寸
+    strokes: [{ color: '#be123c', width: 3 }],
+    fill: { type: 'solid', color: 'rgba(255, 255, 255, 0.94)' },
+    text: {
+      text: '文字会在旗面内自动换行，最后一行超出时显示省略号',
+      padding: [8, 12, 8, 12],
+      fill: { type: 'solid', color: '#881337' }
+    }
+  }
+});`;
+  }
+
   const pointNames = selectedExample.value.normalizedPoints.map((_point, index) => `point${index + 1}`).join(', ');
   return `// point1…pointN 均为当前 View 投影坐标
 earth.elements.add({
@@ -195,6 +218,24 @@ const styleFor = (example: ShapeExample): StyleSpec => {
         maxWidth: 180,
         padding: [12, 16, 12, 16],
         fontSize: 18,
+        fontWeight: 'bold',
+        fill: { type: 'solid', color: '#881337' }
+      },
+      zIndex: 20
+    };
+  }
+  if (isFlagType(example.type)) {
+    return {
+      flag: { sizeMode: 'map' },
+      strokes: [
+        { color: '#ffffff', width: 7, lineCap: 'round', lineJoin: 'round' },
+        { color: colors.stroke, width: 3, lineCap: 'round', lineJoin: 'round' }
+      ],
+      fill: { type: 'solid', color: 'rgba(255, 255, 255, 0.94)' },
+      text: {
+        text: example.type === 'rectangle-flag' ? '矩形旗文字会在旗面内自动换行，最后一行使用省略号' : '负宽三角旗向左展开，过长文字自动省略',
+        padding: [8, 12, 8, 12],
+        fontSize: 15,
         fontWeight: 'bold',
         fill: { type: 'solid', color: '#881337' }
       },
@@ -243,6 +284,14 @@ const highlightStyleFor = (example: ShapeExample): StyleSpec => {
       zIndex: 10
     };
   }
+  if (isFlagType(example.type)) {
+    return {
+      strokes: [{ color, width: 16, lineCap: 'round', lineJoin: 'round' }],
+      fill: { type: 'solid', color: 'rgba(255, 255, 255, 0.08)' },
+      text: { text: '旗帜高亮', fill: { type: 'solid', color: 'rgba(0, 0, 0, 0)' } },
+      zIndex: 10
+    };
+  }
   if (example.type === 'point') {
     return {
       symbol: {
@@ -282,6 +331,14 @@ const inputPointsFor = (earth: Earth, geometry: ShapeInput): readonly Coordinate
     return [
       [geometry.anchor[0]!, geometry.anchor[1]!],
       [geometry.center[0]!, geometry.center[1]!]
+    ];
+  }
+
+  if (geometry.type === 'rectangle-flag' || geometry.type === 'triangle-flag') {
+    const resolution = geometry.referenceResolution ?? earth.view.olView.getResolution() ?? 1;
+    return [
+      [geometry.poleBase[0]!, geometry.poleBase[1]!],
+      [geometry.poleBase[0]! + geometry.size[0] * resolution, geometry.poleBase[1]! + geometry.size[1] * resolution]
     ];
   }
 

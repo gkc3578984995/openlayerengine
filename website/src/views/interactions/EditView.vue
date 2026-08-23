@@ -36,6 +36,8 @@ const operationRows = [
   { input: '拖拽 Callout anchor', result: '只移动尾巴定位点，框体保持不动', cursor: 'move → grabbing', topology: 'contextual edit provider' },
   { input: '拖拽 Callout center', result: '只移动框体，anchor 定位点保持不动', cursor: 'move → grabbing', topology: 'contextual edit provider' },
   { input: '拖拽 Callout resize', result: '左右点自动适高；上下与四角受文字最小高度约束', cursor: 'move → grabbing', topology: 'contextual edit provider' },
+  { input: '拖拽 Flag p0', result: '固定拖拽开始前的派生 p1，重算 poleBase 与 size', cursor: 'move → grabbing', topology: 'contextual edit provider' },
+  { input: '拖拽 Flag p1', result: '固定 p0，调整有符号宽度与正杆高', cursor: 'move → grabbing', topology: 'contextual edit provider' },
   { input: 'Alt + 单击插入点', result: '在合法候选位置插入点', cursor: 'move', topology: 'editTopology.insert（可选）' },
   { input: 'Alt + 单击控制点', result: '仅删除 removable 控制点', cursor: 'move', topology: 'editTopology.remove（可选）' },
   { input: '右击 / finish()', result: '提交当前工作几何', cursor: '恢复外部光标', topology: '一次 Store 事务' },
@@ -61,8 +63,8 @@ const apiMembers = { DrawService: ['edit'] } as const;
         <span class="doc-hero__eyebrow">地图交互</span>
         <h1>编辑（Edit）</h1>
         <p>
-          在隔离的工作态中操作 Shape 编辑拓扑，完成时一次提交，取消时完整回滚；Callout 使用 10 个派生控制点，但只持久化
-          <code>anchor</code>、<code>center</code>、逻辑 <code>size</code> 与 <code>referenceResolution</code>。
+          在隔离的工作态中操作 Shape 编辑拓扑，完成时一次提交，取消时完整回滚；Callout 使用 10 个派生控制点，两种 Flag 使用 2
+          个派生控制点，展示控制点都不会成为另一份持久几何。
         </p>
       </header>
 
@@ -112,6 +114,7 @@ const apiMembers = { DrawService: ['edit'] } as const;
               进入确定的终态。地图上用不同强度的蓝色锚点区分已有控制点和可插入位置，结果区只展示当前状态，不输出日志。默认 Callout 目标显示 1 个
               <code>anchor</code> 定位点、8 个框体缩放点和 1 个位于框体中心的 <code>center</code> 点；拖拽 <code>anchor</code> 只改变尾巴定位，拖拽
               <code>center</code> 只移动框体。左右中点改变宽度时会实时换行并双向自动适高，上下中点与四角仍由指针控制高度，但不会让文字越过内边界。
+              选择矩形旗或三角旗后，p0 拖拽会固定操作开始前的派生 p1 并重算杆底与尺寸，p1 拖拽则固定 p0 调整有符号宽度和杆高；两点均不可插入或删除。
             </p>
           </template>
           <template #preview><EditSessionDemo ref="editSessionDemoRef" /></template>
@@ -136,6 +139,11 @@ const apiMembers = { DrawService: ['edit'] } as const;
           <code>center</code> 只替换框体中心，保留 <code>anchor</code>、<code>size</code> 与
           <code>referenceResolution</code>；宽度不变，所以不会重新断行或改高。框体不可翻转；在默认 <code>map</code> 模式下，当前屏幕拖拽量会按显示倍率换回逻辑
           <code>size</code>。控制点外观继续使用统一蓝白视觉规范，不引入独立颜色主题。
+        </el-alert>
+        <el-alert type="info" :closable="false" show-icon title="Flag 的两个 Edit 点分工不同">
+          <code>p0</code> 是杆底。开始拖动它时先冻结当时的派生 <code>p1</code>，随后用新 p0 与固定 p1 重算 <code>poleBase</code> 和
+          <code>size</code>，因此它不是整体移动手柄。<code>p1</code> 固定 p0，只修改有符号旗面宽度和正杆高；跨过旗杆可在左右方向间翻转。需要整体移动时进入
+          Transform 并使用 translate。
         </el-alert>
       </section>
 

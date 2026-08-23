@@ -54,7 +54,7 @@ describe('2.0 发布入口', () => {
   );
 
   it('只发布 ESM 根入口和样式入口', () => {
-    expect(packageJson.version).toBe('2.0.2');
+    expect(packageJson.version).toBe('2.0.4');
     expect(packageJson.type).toBe('module');
     expect(Object.keys(packageJson.exports)).toEqual(['.', './style.css']);
     expect(packageJson.exports['.']).toEqual({ types: './dist/types/index.d.ts', import: './dist/esm/index.mjs' });

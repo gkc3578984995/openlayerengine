@@ -124,7 +124,7 @@ interface DecorationStyleSlot {
   readonly geometry: Point;
 }
 
-/** Callout 等显式中心文字复用的可变 Point slot。 */
+/** 显式中心文字复用的可变 Point slot。 */
 interface PresentationLabelStyleSlot {
   readonly style: Style;
   readonly geometry: Point;
@@ -202,7 +202,7 @@ export class StyleCompiler {
     assertStructuredStyleSpec(spec);
     const scale = requireVisualScale(visualScale);
     return Object.freeze({
-      base: this.#compileStructuredStyle(spec, 'base', scale),
+      base: appendPresentationHitCorridor(this.#compileStructuredStyle(spec, 'base', scale), presentationHitCorridorWidth(spec.strokes, scale), spec.zIndex),
       label: this.#compileStructuredStyle(spec, 'label', scale)
     });
   }
@@ -420,7 +420,7 @@ export class StyleCompiler {
       styles.push(
         new Style({
           geometry: new Point([...explicitLabel.coordinate]),
-          text: compileText(calloutTextSpec(spec.text, explicitLabel.text), inheritedColor, 0, this.#createCanvasContext, visualScale),
+          text: compileText(presentationTextSpec(spec.text, explicitLabel.text), inheritedColor, 0, this.#createCanvasContext, visualScale),
           ...(spec.zIndex === undefined ? {} : { zIndex: spec.zIndex })
         })
       );
@@ -489,6 +489,32 @@ export class StyleCompiler {
 export function createTransparentStyleProxy(style: StyleLike): StyleFunction {
   const clones = new WeakMap<Style, Style>();
   return (feature, resolution) => resolveStyleLike(style, feature, resolution).map((item) => transparentClone(item, clones));
+}
+
+/**
+ * 显式文字由 companion Feature 承载后，主 Geometry 仍需保留面与细线的命中指令。
+ * 透明 paint 不产生可见输出，OL 的 hit-detection 克隆会把它替换成 Feature 编码色。
+ */
+function appendPresentationHitCorridor(style: StyleLike, width: number, zIndex: number | undefined): StyleFunction {
+  const corridor = new Style({
+    fill: new Fill({ color: [0, 0, 0, 0] }),
+    stroke: new Stroke({ color: [0, 0, 0, 0], width }),
+    ...(zIndex === undefined ? {} : { zIndex })
+  });
+  const combined = new WeakMap<Style[], Style[]>();
+  return (feature, resolution) => {
+    const resolved = resolveStyleLike(style, feature, resolution);
+    const cached = combined.get(resolved);
+    if (cached !== undefined) return cached;
+    const result = [...resolved, corridor];
+    combined.set(resolved, result);
+    return result;
+  };
+}
+
+/** 与既有路径命中语义一致：透明走廊至少 6 CSS px，并覆盖更宽的可见顶层描边。 */
+function presentationHitCorridorWidth(strokes: readonly StrokeSpec[] | undefined, visualScale: number): number {
+  return Math.max(6, ...(strokes ?? []).map((stroke) => (stroke.width ?? 1) * visualScale));
 }
 
 /** 将样式解析结果转换为稳定数组。 */
@@ -632,8 +658,8 @@ function compileText(
   });
 }
 
-/** Callout 的文字始终使用 presentation 给出的中心点和已换行文本。 */
-function calloutTextSpec(spec: TextSpec, text: string): TextSpec {
+/** presentation 文字始终使用显式定位点和已经完成布局的文本。 */
+function presentationTextSpec(spec: TextSpec, text: string): TextSpec {
   const normalized: TextSpec = {
     ...spec,
     text,
@@ -783,7 +809,7 @@ function updatePresentationPool(
   if (labelStyle !== undefined) active.push(labelStyle);
 }
 
-/** Callout 动画帧只更新现有 Stroke 的长度量，保持 Style 池身份稳定。 */
+/** 带显式文字的 presentation 帧只更新现有 Stroke 长度量，保持 Style 池身份稳定。 */
 function updatePresentationStrokeStyles(
   styles: readonly Style[],
   strokes: readonly StrokeSpec[] | undefined,

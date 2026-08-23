@@ -11,6 +11,7 @@ import RegularShape from 'ol/style/RegularShape.js';
 import Style, { type StyleFunction, type StyleLike } from 'ol/style/Style.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
 import { IsolatedCanvasIcon } from '../src/adapters/openlayers/style/IsolatedCanvasIcon.js';
 import { createTransparentStyleProxy, StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
@@ -472,6 +473,90 @@ describe('StyleCompiler', () => {
     expect(changed[2].getText()?.getText()).toBe('changed');
   });
 
+  it('renders a GeometryCollection presentation label independently from its shared face and pole paint', () => {
+    const { compiler } = compilerWithCanvas();
+    const geometry = new PresentedGeometryCollection(
+      [
+        new Polygon([
+          [
+            [0, 10],
+            [12, 10],
+            [12, 4],
+            [0, 4],
+            [0, 10]
+          ]
+        ]),
+        new LineString([
+          [0, 0],
+          [0, 10]
+        ])
+      ],
+      { coordinate: [6, 7], text: '旗\n帜', visualScale: 1.5 }
+    );
+    const feature = new Feature(geometry);
+    const spec: StyleSpec = {
+      fill: { type: 'solid', color: '#ffffff' },
+      strokes: [{ color: '#222222', width: 2 }],
+      text: { text: 'raw', fontSize: 12, padding: [1, 2, 3, 4] }
+    };
+
+    const styles = render(compiler, spec, feature);
+    expect(styles).toHaveLength(2);
+    expect(styles[0].getFill()?.getColor()).toBe('#ffffff');
+    expect(styles[0].getStroke()?.getColor()).toBe('#222222');
+    expect(styles[0].getText()).toBeNull();
+    expect(geometryCoordinate(styles[1])).toEqual([6, 7]);
+    expect(styles[1].getText()?.getText()).toBe('旗\n帜');
+    expect(styles[1].getText()?.getScale()).toBe(1.5);
+    expect(styles[1].getText()?.getPadding()).toEqual([1.5, 3, 4.5, 6]);
+
+    geometry.setPresentationLabel({ coordinate: [7, 8], text: '更新' });
+    const changed = render(compiler, spec, feature);
+    expect(changed).not.toBe(styles);
+    expect(geometryCoordinate(changed[1])).toEqual([7, 8]);
+    expect(changed[1].getText()?.getText()).toBe('更新');
+  });
+
+  it('adds an invisible face-and-pole hit corridor when an explicit presentation has text only', () => {
+    const { compiler } = compilerWithCanvas();
+    const geometry = new PresentedGeometryCollection(
+      [
+        new Polygon([
+          [
+            [0, 10],
+            [12, 10],
+            [12, 4],
+            [0, 4],
+            [0, 10]
+          ]
+        ]),
+        new LineString([
+          [0, 0],
+          [0, 10]
+        ])
+      ],
+      { coordinate: [6, 7], text: '旗帜' }
+    );
+    const feature = new Feature(geometry);
+    const parts = compiler.compilePresentationLabelParts({ text: { text: '旗帜' } });
+    const base = styleFunction(parts.base)(feature, 1) as Style[];
+    const label = styleFunction(parts.label)(feature, 1) as Style[];
+
+    expect(base).toHaveLength(1);
+    expect(base[0].getFill()?.getColor()).toEqual([0, 0, 0, 0]);
+    expect(base[0].getStroke()?.getColor()).toEqual([0, 0, 0, 0]);
+    expect(base[0].getStroke()?.getWidth()).toBe(6);
+    expect(base[0].getText()).toBeNull();
+    expect(base[0].getZIndex()).toBeUndefined();
+    expect(label).toHaveLength(1);
+    expect(label[0].getText()?.getText()).toBe('旗帜');
+
+    const wideParts = compiler.compilePresentationLabelParts({ strokes: [{ color: '#222222', width: 4 }], text: { text: '旗帜' } }, 2);
+    const wideBase = styleFunction(wideParts.base)(feature, 1) as Style[];
+    expect(wideBase.at(-1)?.getStroke()?.getColor()).toEqual([0, 0, 0, 0]);
+    expect(wideBase.at(-1)?.getStroke()?.getWidth()).toBe(8);
+  });
+
   it('applies a presentation label visualScale to the whole Callout while leaving ordinary styles unchanged', () => {
     const { compiler } = compilerWithCanvas();
     const spec: StyleSpec = {
@@ -802,6 +887,16 @@ describe('StyleCompiler', () => {
     expect(initialStyles[0].getStroke()?.getLineDashOffset()).toBe(0.5);
     expect(labelStyle?.getText()?.getScale()).toBe(0.5);
     expect(labelStyle?.getText()?.getPadding()).toEqual([0.5, 1, 1.5, 2]);
+
+    geometry.setPresentationLabel({ coordinate: [107, 25], text: '', visualScale: 0.75 });
+    const empty = compiled.resolve(presentation, 1);
+    expect(empty).toBe(initial);
+    expect(labelStyle?.getGeometry()).toBe(labelPoint);
+    expect((labelPoint as Point).getCoordinates()).toEqual([107, 25]);
+    expect(labelStyle?.getText()?.getText()).toBe('');
+    expect(labelStyle?.getText()?.getScale()).toBe(0.75);
+    expect(labelStyle?.getText()?.getPadding()).toEqual([0.75, 1.5, 2.25, 3]);
+    expect(compiled.revision).toBe(1);
 
     compiled.destroy();
   });

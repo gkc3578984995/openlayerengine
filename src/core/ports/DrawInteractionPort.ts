@@ -1,6 +1,6 @@
 import type { Coordinate } from '../common/types.js';
 import type { HorizontalWorld } from '../common/worldWrap.js';
-import type { RenderGeometryState } from '../shape/types.js';
+import type { PresentationGeometryState } from '../shape/types.js';
 import type { ElementStyleState } from '../style/types.js';
 
 /**
@@ -80,7 +80,7 @@ export type DrawInteractionEvent =
  */
 export interface DrawInteractionRenderState {
   /** 已脱离调用方所有权的渲染几何快照。 */
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   /** 已脱离调用方所有权的 Element 样式快照。 */
   readonly style: ElementStyleState;
 }

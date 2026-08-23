@@ -6,6 +6,7 @@ import { shared as iconImageCache } from 'ol/style/IconImageCache.js';
 import type Style from 'ol/style/Style.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
 import { PrintLegendGraphicRenderer } from '../src/adapters/openlayers/PrintLegendGraphicRenderer.js';
 import { IsolatedCanvasIcon } from '../src/adapters/openlayers/style/IsolatedCanvasIcon.js';
@@ -243,6 +244,67 @@ describe('PrintLegendGraphicRenderer', () => {
     expect(renderHarness.draws.some(({ style }) => (style as Style).getStroke()?.getColor() === '#93c5fd')).toBe(true);
     expect(renderHarness.draws.some(({ style }) => (style as Style).getText()?.getText() === '边线')).toBe(true);
     expect(renderHarness.draws.some(({ style }) => ((style as Style).getText()?.getText() as string | undefined)?.includes('指挥所') === true)).toBe(true);
+
+    resources.destroy();
+  });
+
+  it.each(['rectangle-flag', 'triangle-flag'] as const)('fits the composite %s legend while preserving face, pole, and explicit text', async (shapeType) => {
+    const renderer = createRenderer();
+    const symbol = structuredSymbol(shapeType, {
+      fill: { type: 'solid', color: '#ffffff' },
+      strokes: [{ color: '#1677ff', width: 2 }],
+      text: {
+        text: '指挥旗帜',
+        fontSize: 10,
+        padding: [1, 2, 1, 2],
+        fill: { type: 'solid', color: '#111111' }
+      },
+      flag: { sizeMode: 'map' }
+    });
+
+    const resources = await renderer.prepare(legend(symbol), loadOptions());
+    const feature = renderHarness.draws[0]?.feature as Feature<Geometry>;
+    const geometry = feature.getGeometry();
+    if (!(geometry instanceof PresentedGeometryCollection)) throw new Error('Flag legend must use a GeometryCollection');
+    const children = geometry.getPresentationChildren();
+    const label = geometry.getPresentationLabel();
+
+    expect(children.map((child) => child.getType())).toEqual(['Polygon', 'LineString']);
+    expect(geometry.getExtent().every(Number.isFinite)).toBe(true);
+    expect(label?.text.length).toBeGreaterThan(0);
+    expect(label?.visualScale).toBeGreaterThan(0);
+    expect(renderHarness.draws.some(({ style }) => (style as Style).getFill()?.getColor() === '#ffffff')).toBe(true);
+    expect(renderHarness.draws.some(({ style }) => (style as Style).getStroke()?.getColor() === '#1677ff')).toBe(true);
+    expect(renderHarness.draws.some(({ style }) => (style as Style).getText()?.getText() === label?.text)).toBe(true);
+
+    resources.destroy();
+  });
+
+  it('preserves an explicit empty flag label through fitting instead of falling back to the source text', async () => {
+    const renderer = createRenderer();
+    const symbol = structuredSymbol('rectangle-flag', {
+      fill: { type: 'solid', color: '#ffffff' },
+      strokes: [{ color: '#1677ff', width: 2 }],
+      text: {
+        text: 'raw-flag-label',
+        fontSize: 10,
+        padding: [0, 30, 0, 30],
+        fill: { type: 'solid', color: '#111111' }
+      },
+      flag: { sizeMode: 'map' }
+    });
+
+    const resources = await renderer.prepare(legend(symbol), loadOptions());
+    const feature = renderHarness.draws[0]?.feature as Feature<Geometry>;
+    const geometry = feature.getGeometry();
+    if (!(geometry instanceof PresentedGeometryCollection)) throw new Error('Flag legend must use a GeometryCollection');
+    const label = geometry.getPresentationLabel();
+    const drawnTexts = renderHarness.draws.map(({ style }) => (style as Style).getText()?.getText());
+
+    expect(label).toMatchObject({ text: '' });
+    expect(label?.visualScale).toBeGreaterThan(0);
+    expect(drawnTexts).toContain('');
+    expect(drawnTexts).not.toContain('raw-flag-label');
 
     resources.destroy();
   });

@@ -5,17 +5,23 @@ import type { RenderTextLabel } from '../../core/shape/types.js';
 
 type PolygonCoordinates = readonly (readonly Coordinate[])[];
 
+/** 可由展示 Geometry 承载的显式文本定位协议。 */
+export interface PresentationLabelGeometry {
+  getPresentationLabel(): RenderTextLabel | undefined;
+  setPresentationLabel(label?: RenderTextLabel, worldOffset?: number): void;
+}
+
 /**
  * 同时承载 Callout 显式文本定位信息的 Polygon。
  *
  * label 只属于 OpenLayers 展示帧，不写入 Feature 属性，也不会进入公共几何详情。
  */
-export class PresentedPolygonGeometry extends Polygon {
+export class PresentedPolygonGeometry extends Polygon implements PresentationLabelGeometry {
   #label: RenderTextLabel | undefined;
 
   constructor(coordinates: PolygonCoordinates, label?: RenderTextLabel, worldOffset = 0) {
     super(copyPolygonCoordinates(coordinates, worldOffset));
-    this.#label = copyLabel(label, worldOffset);
+    this.#label = copyPresentationLabel(label, worldOffset);
   }
 
   /** 返回不可变的当前帧文本定位快照。 */
@@ -25,8 +31,8 @@ export class PresentedPolygonGeometry extends Polygon {
 
   /** 更新显式文本定位；只有内容发生变化时才推进 Geometry revision。 */
   setPresentationLabel(label?: RenderTextLabel, worldOffset = 0): void {
-    const next = copyLabel(label, worldOffset);
-    if (labelsEqual(this.#label, next)) return;
+    const next = copyPresentationLabel(label, worldOffset);
+    if (presentationLabelsEqual(this.#label, next)) return;
     this.#label = next;
     this.changed();
   }
@@ -34,7 +40,7 @@ export class PresentedPolygonGeometry extends Polygon {
   /** world-wrap 与 Transform 的原生平移必须同步移动显式文本定位点。 */
   override translate(deltaX: number, deltaY: number): void {
     if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) throw new InvalidArgumentError('Presented Polygon translation must be finite');
-    if (this.#label !== undefined) this.#label = translatedLabel(this.#label, deltaX, deltaY);
+    if (this.#label !== undefined) this.#label = translatePresentationLabel(this.#label, deltaX, deltaY);
     super.translate(deltaX, deltaY);
   }
 
@@ -47,7 +53,7 @@ export class PresentedPolygonGeometry extends Polygon {
 
 /** 从任意 OL Geometry 安全读取显式文本定位信息。 */
 export function presentationLabel(geometry: object | undefined): RenderTextLabel | undefined {
-  return geometry instanceof PresentedPolygonGeometry ? geometry.getPresentationLabel() : undefined;
+  return isPresentationLabelGeometry(geometry) ? geometry.getPresentationLabel() : undefined;
 }
 
 /** 为 Adapter 的创建路径统一复制 Polygon 与可选 label。 */
@@ -59,8 +65,8 @@ export function createPresentedPolygonGeometry(
 }
 
 /** 为 Adapter 的原位更新路径统一同步可选 label。 */
-export function updatePresentationLabel(geometry: Polygon, label: RenderTextLabel | undefined, worldOffset = 0): void {
-  if (geometry instanceof PresentedPolygonGeometry) geometry.setPresentationLabel(label, worldOffset);
+export function updatePresentationLabel(geometry: object | undefined, label: RenderTextLabel | undefined, worldOffset = 0): void {
+  if (isPresentationLabelGeometry(geometry)) geometry.setPresentationLabel(label, worldOffset);
 }
 
 /** 复制 Polygon 坐标，并只在 X 轴应用展示世界偏移。 */
@@ -72,9 +78,10 @@ export function copyPolygonCoordinates(coordinates: PolygonCoordinates, worldOff
   return coordinates.map((ring) => ring.map((coordinate) => copyCoordinate(coordinate, worldOffset)));
 }
 
-function copyLabel(label: RenderTextLabel | undefined, worldOffset: number): RenderTextLabel | undefined {
+/** 复制显式文本定位，并只在 X 轴应用展示世界偏移。 */
+export function copyPresentationLabel(label: RenderTextLabel | undefined, worldOffset: number): RenderTextLabel | undefined {
   if (label === undefined) return undefined;
-  if (typeof label.text !== 'string') throw new InvalidArgumentError('Presented Polygon label text must be a string');
+  if (typeof label.text !== 'string') throw new InvalidArgumentError('Presentation label text must be a string');
   assertVisualScale(label.visualScale);
   const coordinate = copyCoordinate(label.coordinate, worldOffset);
   return Object.freeze({
@@ -84,7 +91,8 @@ function copyLabel(label: RenderTextLabel | undefined, worldOffset: number): Ren
   });
 }
 
-function translatedLabel(label: RenderTextLabel, deltaX: number, deltaY: number): RenderTextLabel {
+/** 平移显式文本定位，同时保留可选高度与视觉倍率。 */
+export function translatePresentationLabel(label: RenderTextLabel, deltaX: number, deltaY: number): RenderTextLabel {
   const coordinate = label.coordinate;
   const translated: Coordinate =
     coordinate.length === 3 ? [coordinate[0] + deltaX, coordinate[1] + deltaY, coordinate[2]] : [coordinate[0] + deltaX, coordinate[1] + deltaY];
@@ -117,7 +125,8 @@ function assertVisualScale(visualScale: number | undefined): void {
   }
 }
 
-function labelsEqual(left: RenderTextLabel | undefined, right: RenderTextLabel | undefined): boolean {
+/** 比较两份显式文本定位快照。 */
+export function presentationLabelsEqual(left: RenderTextLabel | undefined, right: RenderTextLabel | undefined): boolean {
   if (left === undefined || right === undefined) return left === right;
   return (
     left.text === right.text &&
@@ -125,4 +134,11 @@ function labelsEqual(left: RenderTextLabel | undefined, right: RenderTextLabel |
     left.coordinate.length === right.coordinate.length &&
     left.coordinate.every((value, index) => value === right.coordinate[index])
   );
+}
+
+/** 仅接受 Adapter 自己实现的显式文本定位协议。 */
+function isPresentationLabelGeometry(geometry: object | undefined): geometry is PresentationLabelGeometry {
+  if (geometry === undefined) return false;
+  const candidate = geometry as Partial<PresentationLabelGeometry>;
+  return typeof candidate.getPresentationLabel === 'function' && typeof candidate.setPresentationLabel === 'function';
 }

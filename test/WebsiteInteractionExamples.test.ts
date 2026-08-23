@@ -23,17 +23,24 @@ describe('website interaction examples', () => {
     expect(demo).toContain('limit: sessionLimit');
     expect(demo).toContain("session.on('complete', ({ element }) =>");
     expect(demo).toContain('complete 同步观测');
+    expect(demo).toContain("'rectangle-flag': 2");
+    expect(demo).toContain("'triangle-flag': 2");
+    expect(demo).toContain('第 1 次单击定位杆底 p0');
+    expect(demo).toContain("flag: { sizeMode: 'map' }");
+    expect(view).toContain('矩形旗与三角旗也固定使用两次点击');
     expect(view).toContain("option: 'keepGraphics: false'");
     expect(view).toContain('Ctrl/Cmd + Shift + Z');
     expect(demo).toContain('defineExpose({ reset, focus })');
   });
 
-  it('shares a six-target capability manifest across Edit and Transform', () => {
+  it('shares a nine-target capability manifest across Edit and Transform', () => {
     const manifest = read('website/src/config/interactionExamples.ts');
     const edit = read('website/src/examples/interactions/EditSessionDemo.vue');
     const transform = read('website/src/examples/interactions/TransformSessionDemo.vue');
 
-    for (const id of ['point-icon', 'polyline', 'polygon', 'circle', 'rectangle', 'tailed-attack-arrow']) expect(manifest).toContain(`id: '${id}'`);
+    for (const id of ['point-icon', 'polyline', 'polygon', 'circle', 'rectangle', 'callout', 'rectangle-flag', 'triangle-flag', 'tailed-attack-arrow']) {
+      expect(manifest).toContain(`id: '${id}'`);
+    }
     for (const demo of [edit, transform]) {
       expect(demo).toContain('interactionTargetExamples');
       expect(demo).toContain('目标支持矩阵');
@@ -41,6 +48,11 @@ describe('website interaction examples', () => {
       expect(demo).toContain('defineExpose({ reset, focus })');
     }
     expect(manifest).toContain("type: 'rectangle'");
+    expect(manifest).toContain("type: 'rectangle-flag'");
+    expect(manifest).toContain("type: 'triangle-flag'");
+    expect(manifest).toContain('Transform 仅整体平移；Edit 的 p0 固定原派生 p1 后重算');
+    expect(edit).toContain('拖拽 p0 时固定操作开始前的 p1 并重算');
+    expect(transform).toContain('Flag 外包框只允许整体平移');
     expect(transform).toContain("type TransformOptionPresetId = 'full' | 'rectangle' | 'translate-only'");
     expect(transform).toMatch(/Pick<[\s\S]*?'hitTolerance'[\s\S]*?'pointRadius'/u);
     expect(transform).toContain('// #region transform-options-lab');
@@ -53,6 +65,7 @@ describe('website interaction examples', () => {
     const transformView = read('website/src/views/interactions/TransformView.vue');
     expect(transformView).toContain("extractExampleSnippet(transformSessionSource, 'transform-options-lab')");
     expect(transformView).toContain('PC 快捷键与提交边界');
+    expect(transformView).toContain('Flag 在 Transform 中也只允许整体平移');
   });
 
   it('runs replace and reject through all four exclusive interaction services', () => {

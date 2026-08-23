@@ -17,7 +17,7 @@ export interface ShapeExampleDefinition {
   readonly groupId: ShapeExampleGroupId;
   readonly group: string;
   readonly points: string;
-  readonly render: 'Point' | 'LineString' | 'Polygon' | 'Circle';
+  readonly render: 'Point' | 'LineString' | 'Polygon' | 'Circle' | 'Polygon + LineString';
   readonly description: string;
   /** 仅用于把示例缩放、平移到预览中心，不代表另一份 Shape 状态。 */
   readonly normalizedPoints: readonly (readonly [number, number])[];
@@ -94,6 +94,30 @@ const definitions = {
     normalizedPoints: [
       [-1.7, -1.5],
       [0, 0]
+    ]
+  },
+  'rectangle-flag': {
+    label: '矩形旗',
+    groupId: 'annotation',
+    group: '文本标注',
+    points: 'poleBase + 有符号宽度 / 杆高',
+    render: 'Polygon + LineString',
+    description: '矩形旗面与旗杆组合展示；正宽向右、负宽向左，文字在旗面内换行并省略。',
+    normalizedPoints: [
+      [0, 0],
+      [3, 3]
+    ]
+  },
+  'triangle-flag': {
+    label: '三角旗',
+    groupId: 'annotation',
+    group: '文本标注',
+    points: 'poleBase + 有符号宽度 / 杆高',
+    render: 'Polygon + LineString',
+    description: '三角旗面与旗杆组合展示；示例使用负宽演示旗面向左翻转。',
+    normalizedPoints: [
+      [0, 0],
+      [-3, 3]
     ]
   },
   'attack-arrow': {
@@ -322,6 +346,13 @@ export const createShapeExampleInput = (type: ShapeType, center: readonly [numbe
       anchor: [center[0] - scale * 1.7, center[1] - scale * 1.5],
       center,
       size: [220, 96]
+    };
+  }
+  if (type === 'rectangle-flag' || type === 'triangle-flag') {
+    return {
+      type,
+      poleBase: [center[0], center[1] - scale * 1.5],
+      size: [type === 'rectangle-flag' ? 220 : -220, 180]
     };
   }
 

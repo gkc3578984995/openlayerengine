@@ -16,7 +16,7 @@ import type {
   EditInteractionRenderState,
   EditInteractionSpec
 } from '../../src/core/ports/EditInteractionPort.js';
-import type { RenderGeometryState } from '../../src/core/shape/types.js';
+import type { PresentationGeometryState, RenderGeometryState } from '../../src/core/shape/types.js';
 import type { ElementStyleState } from '../../src/core/style/types.js';
 
 type Equal<Left, Right> =
@@ -33,7 +33,7 @@ type ExpectedDrawSpec = {
   readonly freehand: boolean;
 };
 type ExpectedDrawRenderState = {
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   readonly style: ElementStyleState;
 };
 type ExpectedDrawEvent =
@@ -77,7 +77,7 @@ type ExpectedEditSpec = {
   readonly underlay: boolean;
 };
 type ExpectedEditRenderState = {
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   readonly style: ElementStyleState;
   readonly anchors: readonly (EditControlAnchor | EditInsertionAnchor)[];
 };

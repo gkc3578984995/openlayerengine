@@ -14,6 +14,7 @@ import { extractExampleSnippet } from '../../utils/exampleSource';
 const stylesSnippet = [
   extractExampleSnippet(stylesSource, 'style-preset'),
   extractExampleSnippet(stylesSource, 'callout-style'),
+  extractExampleSnippet(stylesSource, 'flag-style'),
   extractExampleSnippet(stylesSource, 'style-patch'),
   extractExampleSnippet(stylesSource, 'native-style-boundary')
 ].join('\n\n');
@@ -26,7 +27,7 @@ const anchors = [
   { id: 'overview', label: '结构化样式模型' },
   { id: 'style-fields', label: 'StyleSpec 字段' },
   { id: 'presets', label: '内置 stylePresets' },
-  { id: 'example-element-styles', label: '预设、Callout 结构化样式与 nativeStyle 边界' },
+  { id: 'example-element-styles', label: '预设、文本注记样式与 nativeStyle 边界' },
   { id: 'example-pattern-fill', label: '五种纹理与应用目标' },
   { id: 'native-style', label: 'nativeStyle 边界' },
   { id: 'api-actions', label: '样式方法' },
@@ -54,6 +55,12 @@ const styleFields = [
     name: 'callout',
     type: 'CalloutStyleSpec',
     desc: "Callout 专属尺寸模式；省略或 'map' 随地图缩放，'screen' 固定屏幕尺寸"
+  },
+  {
+    anchor: 'api-style-flag',
+    name: 'flag',
+    type: 'FlagStyleSpec',
+    desc: "矩形旗与三角旗专属尺寸模式；省略或 'map' 随地图缩放，'screen' 固定屏幕尺寸与朝向"
   },
   { anchor: 'api-style-decorations', name: 'decorations', type: 'ArrowDecorationSpec[]', desc: '普通路径箭头；固定像素路径装饰使用 linework' },
   { anchor: 'api-style-linework', name: 'linework', type: 'LineworkSpec', desc: '由 lineStyles 生成的偏移轨道、衬色、端帽与固定像素装饰' },
@@ -112,6 +119,8 @@ const apiTypes = [
   'TextSpec',
   'CalloutStyleSpec',
   'CalloutSizeMode',
+  'FlagStyleSpec',
+  'FlagSizeMode',
   'ArrowDecorationSpec',
   'Color',
   'NativeStyleRef'
@@ -166,6 +175,16 @@ const runtimeApi = ['stylePresets'] as const;
           不接受沿线 placement、文字 offset、旋转、随 View 旋转或文字背景；scale 只能省略或使用数值 <code>1</code>。Linework 的
           <code>inlineText</code> 是沿边框周长显示的另一类文字，不替代顶层居中文字；持久展示时两类文字都由 companion 文字层承载。
         </el-alert>
+        <el-alert type="info" :closable="false" show-icon title="Flag 使用结构化 fill / strokes / text / flag">
+          <code>rectangle-flag</code> 与 <code>triangle-flag</code> 必须提供结构化
+          <ApiReference kind="property" to="#api-style-text">StyleSpec.text.text</ApiReference>。顶层
+          <ApiReference kind="property" to="#api-style-fill">fill</ApiReference> 绘制旗面，
+          <ApiReference kind="property" to="#api-style-strokes">strokes</ApiReference> 绘制旗面和旗杆；
+          <ApiReference kind="property" to="#api-style-flag">flag</ApiReference> 的 <code>sizeMode</code> 省略时默认为 <code>'map'</code>，设为
+          <code>'screen'</code> 时完整旗帜固定屏幕尺寸与朝向。文字先在旗面安全区换行，剩余内容在最后一条可见行显示省略号；布局结果不会回写原始
+          <code>text</code>。Flag 不接受 nativeStyle、Linework、沿线 placement、文字 offset、文字旋转或文字背景。完整尺寸和编辑规则见
+          <RouterLink class="doc-link" to="/components/elements/shapes#flag-layout">旗帜尺寸、文字与编辑</RouterLink>。
+        </el-alert>
       </section>
 
       <section id="presets" class="doc-prose">
@@ -187,7 +206,7 @@ const runtimeApi = ['stylePresets'] as const;
 
       <section id="example-element-styles" class="doc-prose">
         <ExampleBlock
-          title="预设、Callout 结构化样式与 nativeStyle 边界"
+          title="预设、文本注记结构化样式与 nativeStyle 边界"
           :source="stylesSource"
           :snippet="stylesSnippet"
           source-lang="vue"
@@ -201,7 +220,8 @@ const runtimeApi = ['stylePresets'] as const;
               Style，捕获原生状态上结构化 patch 的预期错误并验证 NativeStyleRef 不变，最后在同一 Element 上恢复所选结构化预设。 “Callout
               自动换行”控件会运行同一组件中的 <code>fill + strokes + text + callout</code> 示例，可调整
               <ApiReference kind="property" to="/api/types#api-type-text-spec-property-max-width">text.maxWidth</ApiReference> 后重新创建预览，并在默认
-              <code>'map'</code> 与固定屏幕尺寸的 <code>'screen'</code> 之间切换。模式切换通过
+              <code>'map'</code> 与固定屏幕尺寸的 <code>'screen'</code> 之间切换。“Flag 换行与省略”控件则可在矩形旗和负宽三角旗之间切换，验证
+              <ApiReference kind="property" to="#api-style-flag">flag.sizeMode</ApiReference>、旗面内换行和末行省略。两类模式切换都通过
               <ApiReference kind="method" to="#api-method-style-patch">styles.patch</ApiReference> 完成，便于缩放地图时直接比较两种行为。
             </p>
           </template>
@@ -253,6 +273,9 @@ const runtimeApi = ['stylePresets'] as const;
           </el-descriptions-item>
           <el-descriptions-item label="兼容承诺">原生样式是高级逃生口，不承诺跨 OpenLayers 主版本可移植。</el-descriptions-item>
           <el-descriptions-item label="Callout">必须使用结构化 <code>StyleSpec.text</code>；Callout 不接受 <code>nativeStyle</code>。</el-descriptions-item>
+          <el-descriptions-item label="Flag"
+            >必须使用结构化 <code>StyleSpec.text</code>；rectangle-flag 与 triangle-flag 不接受 <code>nativeStyle</code>。</el-descriptions-item
+          >
         </el-descriptions>
       </section>
 

@@ -5,7 +5,7 @@ import type { ElementState } from '../src/core/element/types.js';
 import { InvalidArgumentError, InvalidSelectorError, UnsupportedOperationError } from '../src/core/errors.js';
 import { ShapeRegistry } from '../src/core/shape/ShapeRegistry.js';
 import { createNativeStyleRef, type StylePatch, type StyleSpec } from '../src/core/style/types.js';
-import { assertCalloutShapeCompatibility, StyleService } from '../src/services/style/StyleService.js';
+import { assertCalloutShapeCompatibility, assertFlagShapeCompatibility, StyleService } from '../src/services/style/StyleService.js';
 import { coversCapabilities } from './fixtures/capabilityCoverage.js';
 
 function element(id: string, style: ElementState['style'] = baseStyle(), module = 'roads'): ElementState {
@@ -138,6 +138,23 @@ describe('StyleService', () => {
     expect(store.get('a')).toEqual(before);
     expect(() => service.set({ id: 'a' }, { callout: { unknown: true } } as never)).toThrow(InvalidArgumentError);
     expect(store.get('a')).toEqual(before);
+  });
+
+  it('validates, clones, patches and scopes the flag size mode', () => {
+    const registry = new ShapeRegistry(basicShapeDefinitions);
+    const flagStyle: StyleSpec = { flag: { sizeMode: 'screen' } };
+    expect(() => assertFlagShapeCompatibility(flagStyle, registry.get('rectangle-flag'))).not.toThrow();
+    expect(() => assertFlagShapeCompatibility(flagStyle, registry.get('point'))).toThrow(InvalidArgumentError);
+
+    const { store, service } = createFixture();
+    store.add(element('a'));
+    service.set({ id: 'a' }, flagStyle);
+    const snapshot = store.get('a')?.style as StyleSpec;
+    expect(service.clone(snapshot)).toEqual(flagStyle);
+    expect(service.serialize(snapshot)).toEqual(flagStyle);
+    service.patch({ id: 'a' }, { flag: { sizeMode: 'map' } });
+    expect((store.get('a')?.style as StyleSpec).flag).toEqual({ sizeMode: 'map' });
+    expect(() => service.patch({ id: 'a' }, { flag: { sizeMode: 'viewport' } } as never)).toThrow(InvalidArgumentError);
   });
 
   it('deeply patches objects, replaces arrays, deletes undefined fields, and evaluates the selector once', () => {

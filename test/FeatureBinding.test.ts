@@ -1,6 +1,8 @@
 import Feature from 'ol/Feature.js';
 import Geometry from 'ol/geom/Geometry.js';
+import LineString from 'ol/geom/LineString.js';
 import Point from 'ol/geom/Point.js';
+import Polygon from 'ol/geom/Polygon.js';
 import Style from 'ol/style/Style.js';
 import { describe, expect, it, vi } from 'vitest';
 import { identityShapeProjection } from './helpers/shapeProjection.js';
@@ -9,6 +11,7 @@ import { FeatureBinding } from '../src/adapters/openlayers/FeatureBinding.js';
 import { GeometryCodec } from '../src/adapters/openlayers/GeometryCodec.js';
 import { LayerAdapter } from '../src/adapters/openlayers/LayerAdapter.js';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
 import { StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import { basicShapeDefinitions } from '../src/builtins/shapes/basic.js';
@@ -50,6 +53,24 @@ function callout(id: string, layerId = 'default'): ElementState<{ label: string 
     },
     data: { label: id },
     module: 'labels',
+    layerId,
+    visible: true
+  };
+}
+
+function rectangleFlag(id: string, layerId = 'default'): ElementState<{ label: string }> {
+  return {
+    id,
+    type: 'rectangle-flag',
+    geometry: { type: 'rectangle-flag', poleBase: [0, 0], size: [48, 80], referenceResolution: 1 },
+    style: {
+      fill: { type: 'solid', color: '#ffffff' },
+      strokes: [{ color: '#222222', width: 2 }],
+      text: { text: '旗帜标绘', fontSize: 12, padding: [2, 4, 2, 4] },
+      flag: { sizeMode: 'map' }
+    },
+    data: { label: id },
+    module: 'flags',
     layerId,
     visible: true
   };
@@ -268,6 +289,77 @@ describe('FeatureBinding', () => {
     presentation.beginMotion();
     presentation.endMotion();
     expect(project).not.toHaveBeenCalled();
+  });
+
+  it('splits a flag collection label while reusing both collection halves across Store updates', () => {
+    const { adapter, binding, store } = setup([rectangleFlag('flag')], testShapePresentation);
+    const feature = binding.requireFeature('flag');
+    const geometry = feature.getGeometry();
+    const labelFeature = adapter.presentationLabelLayer('default')!.getSource()!.getFeatures()[0]!;
+    const labelGeometry = labelFeature.getGeometry();
+    if (!(geometry instanceof PresentedGeometryCollection) || !(labelGeometry instanceof PresentedGeometryCollection)) {
+      throw new Error('Flag presentation must use paired GeometryCollections');
+    }
+    const children = geometry.getPresentationChildren();
+    const labelChildren = labelGeometry.getPresentationChildren();
+
+    expect(children[0]).toBeInstanceOf(Polygon);
+    expect(children[1]).toBeInstanceOf(LineString);
+    expect(geometry.getPresentationLabel()).toBeUndefined();
+    expect(labelGeometry.getPresentationLabel()?.coordinate).toEqual([24, -60]);
+    expect(labelGeometry.getPresentationLabel()?.text.length).toBeGreaterThan(0);
+    expect((feature.getStyleFunction()?.(feature, 1) as Style[]).every((item) => item.getText() === null)).toBe(true);
+    const labelStyles = labelFeature.getStyleFunction()?.(labelFeature, 1) as Style[];
+    expect(labelStyles.some((item) => item.getText()?.getText() === labelGeometry.getPresentationLabel()?.text)).toBe(true);
+    expect(labelStyles.every((item) => item.getFill() === null && item.getStroke() === null)).toBe(true);
+
+    store.update({ id: 'flag' }, { geometry: { type: 'rectangle-flag', poleBase: [5, 3], size: [60, 100], referenceResolution: 1 } });
+
+    expect(binding.requireFeature('flag')).toBe(feature);
+    expect(feature.getGeometry()).toBe(geometry);
+    expect(labelFeature.getGeometry()).toBe(labelGeometry);
+    expect(geometry.getPresentationChildren()[0]).toBe(children[0]);
+    expect(geometry.getPresentationChildren()[1]).toBe(children[1]);
+    expect(labelGeometry.getPresentationChildren()[0]).toBe(labelChildren[0]);
+    expect(labelGeometry.getPresentationChildren()[1]).toBe(labelChildren[1]);
+    expect(geometry.getPresentationLabel()).toBeUndefined();
+    expect(labelGeometry.getPresentationLabel()?.coordinate).toEqual([35, -72]);
+
+    binding.destroy();
+  });
+
+  it('keeps an explicit empty flag label in the companion partition and preserves its visual scale', () => {
+    const source: ElementState<{ label: string }> = {
+      ...rectangleFlag('empty-flag'),
+      geometry: { type: 'rectangle-flag', poleBase: [0, 0], size: [5, 80], referenceResolution: 2 },
+      style: {
+        fill: { type: 'solid', color: '#ffffff' },
+        strokes: [{ color: '#222222', width: 2 }],
+        text: { text: 'raw-flag-label', fontSize: 12, padding: [2, 4, 2, 4] },
+        flag: { sizeMode: 'map' }
+      }
+    };
+    const { adapter, binding } = setup([source], testShapePresentation);
+    const feature = binding.requireFeature('empty-flag');
+    const geometry = feature.getGeometry();
+    const labelFeature = adapter.presentationLabelLayer('default')!.getSource()!.getFeatures()[0]!;
+    const labelGeometry = labelFeature.getGeometry();
+    if (!(geometry instanceof PresentedGeometryCollection) || !(labelGeometry instanceof PresentedGeometryCollection)) {
+      throw new Error('Flag presentation must use paired GeometryCollections');
+    }
+
+    expect(geometry.getPresentationLabel()).toBeUndefined();
+    expect(labelGeometry.getPresentationLabel()).toMatchObject({ text: '', visualScale: 2 });
+    const baseStyles = feature.getStyleFunction()?.(feature, 1) as Style[];
+    expect(baseStyles.some((item) => item.getText()?.getText() === 'raw-flag-label')).toBe(false);
+    expect(baseStyles[0]?.getStroke()?.getWidth()).toBe(4);
+    const labelStyles = labelFeature.getStyleFunction()?.(labelFeature, 1) as Style[];
+    expect(labelStyles).toHaveLength(1);
+    expect(labelStyles[0]?.getText()?.getText()).toBe('');
+    expect(labelStyles[0]?.getText()?.getScale()).toBe(2);
+    expect(labelStyles[0]?.getText()?.getPadding()).toEqual([4, 8, 4, 8]);
+
+    binding.destroy();
   });
 
   it('keeps Callout Linework paint on the business layer and routes both text branches to the companion layer', () => {

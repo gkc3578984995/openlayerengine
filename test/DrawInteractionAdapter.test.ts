@@ -21,6 +21,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DrawInteractionAdapter } from '../src/adapters/openlayers/interactions/DrawInteractionAdapter.js';
 import { LayerAdapter } from '../src/adapters/openlayers/LayerAdapter.js';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
 import { StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import type { DrawInteractionEvent } from '../src/core/ports/DrawInteractionPort.js';
@@ -520,6 +521,77 @@ describe('DrawInteractionAdapter', () => {
     ]);
     expect(wrappedPolygon).toBeInstanceOf(PresentedPolygonGeometry);
     expect((wrappedPolygon as PresentedPolygonGeometry).getPresentationLabel()).toEqual({ coordinate: [180, 5], text: 'wrapped', visualScale: 2 });
+
+    wrappedHandle.render({
+      geometry: {
+        type: 'geometry-collection',
+        children: [
+          {
+            type: 'polygon',
+            coordinates: [
+              [
+                [170 + farWorldOffset, 10],
+                [190 + farWorldOffset, 10],
+                [190 + farWorldOffset, 4],
+                [170 + farWorldOffset, 4],
+                [170 + farWorldOffset, 10]
+              ]
+            ]
+          },
+          {
+            type: 'polyline',
+            coordinates: [
+              [170 + farWorldOffset, 0],
+              [170 + farWorldOffset, 10]
+            ]
+          }
+        ],
+        label: { coordinate: [180 + farWorldOffset, 7], text: 'flag', visualScale: 2 }
+      },
+      style
+    });
+    const collection = wrappedSource.getFeatures()[0].getGeometry();
+    if (!(collection instanceof PresentedGeometryCollection)) throw new Error('Missing wrapped collection preview');
+    const collectionChildren = collection.getPresentationChildren();
+    expect((collectionChildren[0] as Polygon).getCoordinates()[0]?.[0]).toEqual([170, 10]);
+    expect((collectionChildren[1] as LineString).getCoordinates()).toEqual([
+      [170, 0],
+      [170, 10]
+    ]);
+    expect(collection.getPresentationLabel()).toEqual({ coordinate: [180, 7], text: 'flag', visualScale: 2 });
+
+    wrappedHandle.render({
+      geometry: {
+        type: 'geometry-collection',
+        children: [
+          {
+            type: 'polygon',
+            coordinates: [
+              [
+                [172 + farWorldOffset, 12],
+                [194 + farWorldOffset, 12],
+                [194 + farWorldOffset, 5],
+                [172 + farWorldOffset, 5],
+                [172 + farWorldOffset, 12]
+              ]
+            ]
+          },
+          {
+            type: 'polyline',
+            coordinates: [
+              [172 + farWorldOffset, 1],
+              [172 + farWorldOffset, 12]
+            ]
+          }
+        ],
+        label: { coordinate: [183 + farWorldOffset, 8], text: 'updated' }
+      },
+      style
+    });
+    expect(wrappedSource.getFeatures()[0].getGeometry()).toBe(collection);
+    expect(collection.getPresentationChildren()[0]).toBe(collectionChildren[0]);
+    expect(collection.getPresentationChildren()[1]).toBe(collectionChildren[1]);
+    expect(collection.getPresentationLabel()).toEqual({ coordinate: [183, 8], text: 'updated' });
 
     wrappedHandle.render({ geometry: { type: 'circle', center: [12 + farWorldOffset, 3], radius: 4 }, style });
     const circle = wrappedSource.getFeatures()[0].getGeometry() as Circle;

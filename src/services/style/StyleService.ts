@@ -3,7 +3,11 @@ import type { ElementStore } from '../../core/element/ElementStore.js';
 import type { ElementSelector } from '../../core/element/types.js';
 import { InvalidArgumentError, UnsupportedOperationError } from '../../core/errors.js';
 import type { ShapeDefinition } from '../../core/shape/types.js';
-import { assertCalloutStyleShapeCompatibility, assertLineworkStyleShapeCompatibility } from '../../core/style/compatibility.js';
+import {
+  assertCalloutStyleShapeCompatibility,
+  assertFlagStyleShapeCompatibility,
+  assertLineworkStyleShapeCompatibility
+} from '../../core/style/compatibility.js';
 import { isNativeStyleRef, type ElementStyleState, type LineworkSpec, type StylePatch, type StyleSpec } from '../../core/style/types.js';
 import { assertStructuredStylePatchData, assertStructuredStyleSpec } from '../../core/style/validation.js';
 import type { ElementChangeSet } from '../../core/transaction/types.js';
@@ -143,6 +147,11 @@ export function assertLineworkShapeCompatibility(style: ElementStyleState, defin
 /** Callout 专属样式不能静默附着到其他 Shape。 */
 export function assertCalloutShapeCompatibility(style: ElementStyleState, definition: ShapeDefinition): void {
   assertCalloutStyleShapeCompatibility(style, definition.type);
+}
+
+/** 旗帜专属样式不能静默附着到其他 Shape。 */
+export function assertFlagShapeCompatibility(style: ElementStyleState, definition: ShapeDefinition): void {
+  assertFlagStyleShapeCompatibility(style, definition.type);
 }
 
 function isPlainObject(value: unknown): value is object {

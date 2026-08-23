@@ -29,7 +29,7 @@ import type {
 import type { TransientAnimationHandle, TransientAnimationPort, TransientAnimationSpec } from '../../src/core/ports/TransientAnimationPort.js';
 import type { ShapeProjectionPort } from '../../src/core/ports/ShapeProjectionPort.js';
 import { ShapeRegistry } from '../../src/core/shape/ShapeRegistry.js';
-import type { RenderGeometryState, ShapeState, ShapeType } from '../../src/core/shape/types.js';
+import type { PresentationGeometryState, ShapeState, ShapeType } from '../../src/core/shape/types.js';
 import type { ElementStyleState } from '../../src/core/style/types.js';
 import { InteractionCoordinator } from '../../src/services/events/InteractionCoordinator.js';
 import { StyleService } from '../../src/services/style/StyleService.js';
@@ -141,7 +141,7 @@ class FakeAnimations implements TransformAnimationPort {
     return 1;
   }
 
-  setPreview(state: Readonly<ElementState>, geometry: RenderGeometryState): void {
+  setPreview(state: Readonly<ElementState>, geometry: PresentationGeometryState): void {
     void geometry;
     this.log.push(`animation:preview:set:${state.id}`);
   }
@@ -385,6 +385,14 @@ export const representativePoints = {
   callout: [
     [0, 0],
     [4, 2]
+  ],
+  'rectangle-flag': [
+    [0, 0],
+    [80, -100]
+  ],
+  'triangle-flag': [
+    [0, 0],
+    [-80, -100]
   ],
   'attack-arrow': [
     [0, 0],

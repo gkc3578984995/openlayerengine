@@ -5,7 +5,7 @@ import Fill from 'ol/style/Fill.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style from 'ol/style/Style.js';
 import { UnsupportedOperationError, lineStyles, stylePresets, useEarth } from '@vrsim/earth-engine-ol';
-import type { CalloutSizeMode, Coordinate, Earth, ShapeInput, StylePatch, StylePresetName } from '@vrsim/earth-engine-ol';
+import type { CalloutSizeMode, Coordinate, Earth, FlagSizeMode, ShapeInput, StylePatch, StylePresetName } from '@vrsim/earth-engine-ol';
 import '@vrsim/earth-engine-ol/style.css';
 import { createConfiguredLayer } from '../../config/mapSources';
 
@@ -30,23 +30,30 @@ const mapTarget = ref<HTMLDivElement | null>(null);
 const earthRef = shallowRef<Earth | null>(null);
 const previewCenter = shallowRef<Coordinate | null>(null);
 const presetName = ref<StylePresetName>('point-default');
-const previewKind = ref<'preset' | 'callout'>('preset');
+const previewKind = ref<'preset' | 'callout' | 'flag'>('preset');
 const calloutMaxWidth = ref(190);
 const calloutSizeMode = ref<CalloutSizeMode>('map');
+const flagType = ref<'rectangle-flag' | 'triangle-flag'>('rectangle-flag');
+const flagSizeMode = ref<FlagSizeMode>('map');
 const accentColor = ref<string | null>('#f56c6c');
-const currentAction = ref<'set' | 'patch' | 'callout' | 'native' | 'native-patch'>('set');
+const currentAction = ref<'set' | 'patch' | 'callout' | 'flag' | 'native' | 'native-patch'>('set');
 const styleMode = ref<'structured' | 'native'>('structured');
 const nativePatchResult = ref<'idle' | 'verified' | 'failed'>('idle');
 const feedback = ref('选择结构化预设，或进入 nativeStyle 边界验证。');
 
 const isPointPreset = computed(() => previewKind.value === 'preset' && pointPresetNames.has(presetName.value));
-const currentTargetLabel = computed(() => (previewKind.value === 'callout' ? 'Callout 文本框' : presetLabels[presetName.value]));
+const currentTargetLabel = computed(() => {
+  if (previewKind.value === 'callout') return 'Callout 文本框';
+  if (previewKind.value === 'flag') return flagType.value === 'rectangle-flag' ? '矩形旗' : '三角旗';
+  return presetLabels[presetName.value];
+});
 const currentActionLabel = computed(
   () =>
     ({
       set: '完整替换 set()',
       patch: '局部合并 patch()',
       callout: 'Callout 结构化样式',
+      flag: 'Flag 结构化样式',
       native: '原生替换 set({ nativeStyle })',
       'native-patch': '边界校验 patch()'
     })[currentAction.value]
@@ -166,13 +173,66 @@ const patchCalloutSizeMode = () => {
 };
 // #endregion callout-style
 
+// #region flag-style
+const applyFlagExample = () => {
+  const earth = earthRef.value;
+  const center = previewCenter.value;
+  if (earth === null || center === null) return;
+
+  earth.elements.remove({ id: PREVIEW_ID });
+  earth.elements.add({
+    id: PREVIEW_ID,
+    module: 'style-preview',
+    layerId: PREVIEW_LAYER_ID,
+    geometry: {
+      type: flagType.value,
+      poleBase: [center[0], center[1] - 26_000],
+      size: [flagType.value === 'rectangle-flag' ? 220 : -220, 180]
+    },
+    style: {
+      flag: { sizeMode: flagSizeMode.value },
+      strokes: [{ color: '#1d4ed8', width: 3, lineJoin: 'round' }],
+      fill: { type: 'solid', color: 'rgba(239, 246, 255, 0.96)' },
+      text: {
+        text: '旗面空间有限时先自动换行，最后一条可见行会显示省略号',
+        padding: [8, 12, 8, 12],
+        fontSize: 15,
+        fontWeight: 600,
+        fill: { type: 'solid', color: '#1e3a8a' }
+      }
+    }
+  });
+  previewKind.value = 'flag';
+  currentAction.value = 'flag';
+  styleMode.value = 'structured';
+  nativePatchResult.value = 'idle';
+  feedback.value = `已应用 ${flagType.value}：sizeMode=${flagSizeMode.value}；三角旗示例使用负宽向左展开。`;
+  focusPreview();
+};
+
+const patchFlagSizeMode = () => {
+  const earth = earthRef.value;
+  if (earth === null) return;
+  if (previewKind.value !== 'flag') {
+    applyFlagExample();
+    return;
+  }
+  earth.styles.patch({ id: PREVIEW_ID }, { flag: { sizeMode: flagSizeMode.value } });
+  currentAction.value = 'patch';
+  feedback.value =
+    flagSizeMode.value === 'map'
+      ? '已切换为默认 map：完整旗帜随地图同比缩放，业务 size 与 referenceResolution 不变。'
+      : '已切换为 screen：完整旗帜保持固定屏幕尺寸和朝向，业务 size 与 referenceResolution 不变。';
+};
+// #endregion flag-style
+
 // #region style-patch
 const patchAccent = () => {
   const earth = earthRef.value;
   if (earth === null) return;
   const patchColor = accentColor.value ?? '#f56c6c';
   let patch: StylePatch;
-  if (previewKind.value === 'callout') {
+  if (previewKind.value === 'callout' || previewKind.value === 'flag') {
     patch = { fill: { color: patchColor } };
   } else if (presetName.value === 'point-default' || presetName.value === 'transform-handle') {
     patch = { symbol: { fill: { color: patchColor } } };
@@ -213,7 +273,7 @@ const applyNativeStyle = () => {
   const earth = earthRef.value;
   if (earth === null) return;
 
-  if (previewKind.value === 'callout') applyPreset();
+  if (previewKind.value !== 'preset') applyPreset();
 
   earth.styles.set({ id: PREVIEW_ID }, { nativeStyle: createNativePreviewStyle() });
   currentAction.value = 'native';
@@ -314,6 +374,24 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="example-demo__action-group styles-demo__control-group">
+            <strong>Flag 换行与省略</strong>
+            <el-form-item label="旗帜类型">
+              <el-select v-model="flagType" @change="applyFlagExample">
+                <el-option label="矩形旗 · 向右" value="rectangle-flag" />
+                <el-option label="三角旗 · 负宽向左" value="triangle-flag" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="flag.sizeMode">
+              <el-radio-group v-model="flagSizeMode" @change="patchFlagSizeMode">
+                <el-radio-button value="map">map（默认）</el-radio-button>
+                <el-radio-button value="screen">screen</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <div class="example-demo__action-buttons">
+              <el-button type="primary" plain @click="applyFlagExample">应用 Flag 示例</el-button>
+            </div>
+          </div>
+          <div class="example-demo__action-group styles-demo__control-group">
             <strong>保留其余字段</strong>
             <el-form-item label="局部颜色">
               <el-color-picker v-model="accentColor" aria-label="局部更新颜色" />
@@ -357,6 +435,9 @@ onBeforeUnmount(() => {
       <el-descriptions-item label="Callout"
         >顶层 <code>fill / strokes</code> 绘制框体与尾巴；<code>callout.sizeMode</code> 在默认地图缩放与固定屏幕尺寸之间切换。</el-descriptions-item
       >
+      <el-descriptions-item label="Flag">
+        必需的 <code>text</code> 在旗面安全区换行并省略；<code>flag.sizeMode</code> 在地图尺度与固定屏幕尺寸之间切换。
+      </el-descriptions-item>
       <el-descriptions-item label="{ nativeStyle }">通过 <code>styles.set()</code> 正向注册 OpenLayers Style。</el-descriptions-item>
       <el-descriptions-item label="失败原子性">原生样式上的结构化 patch 抛错，且保留原 <code>NativeStyleRef</code>。</el-descriptions-item>
     </el-descriptions>

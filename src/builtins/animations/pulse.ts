@@ -1,5 +1,6 @@
 import type { PulseAnimationSpec } from '../../core/animation/types.js';
 import { CapabilityError } from '../../core/errors.js';
+import type { RenderGeometryState } from '../../core/shape/types.js';
 import type {
   AnimationDefinition,
   AnimationFrameBuffer,
@@ -40,7 +41,7 @@ export const pulseAnimationDefinition = Object.freeze({
 } satisfies AnimationDefinition<PulseAnimationSpec>);
 
 function createPulseRuntime(initialTarget: AnimationTargetProfile, spec: Readonly<PulseAnimationSpec>): AnimationRuntime {
-  let target = initialTarget;
+  let geometry = pointGeometry(initialTarget);
   const runningSample: AnimationSample =
     spec.repeat === true
       ? continuousSample
@@ -62,8 +63,7 @@ function createPulseRuntime(initialTarget: AnimationTargetProfile, spec: Readonl
     slots,
     visualOutsetPx: (spec.radius ?? 6) + 11,
     rebind(next) {
-      if (next.geometry.type !== 'point') throw new CapabilityError('Pulse animation requires point render geometry');
-      target = next;
+      geometry = pointGeometry(next);
     },
     sample(context: AnimationFrameContext, output: AnimationFrameBuffer): AnimationSample {
       output.reset();
@@ -75,7 +75,7 @@ function createPulseRuntime(initialTarget: AnimationTargetProfile, spec: Readonl
       const slot = output.overlay('pulse-ring');
       slot.active = true;
       slot.geometryKind = 'snapshot';
-      slot.geometry = target.geometry;
+      slot.geometry = geometry;
       slot.opacity = opacity;
       slot.symbolRadius = (spec.radius ?? 6) + radiusProgress * 10;
       slot.strokeWidth = 0.25 + opacity;
@@ -85,6 +85,11 @@ function createPulseRuntime(initialTarget: AnimationTargetProfile, spec: Readonl
       return;
     }
   };
+}
+
+function pointGeometry(target: AnimationTargetProfile): Extract<RenderGeometryState, { readonly type: 'point' }> {
+  if (target.geometry.type !== 'point') throw new CapabilityError('Pulse animation requires point render geometry');
+  return target.geometry;
 }
 
 function easeOut(value: number): number {

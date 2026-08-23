@@ -67,7 +67,13 @@ import { OverlayService } from '../services/overlay/OverlayService.js';
 import { ElementProtectionService } from '../services/protection/ElementProtectionService.js';
 import { PrintLegendBuilder } from '../services/print/PrintLegendBuilder.js';
 import { PrintSnapshotService } from '../services/print/PrintSnapshotService.js';
-import { assertCalloutShapeCompatibility, assertLineworkShapeCompatibility, assertStructuredStyleSpec, StyleService } from '../services/style/StyleService.js';
+import {
+  assertCalloutShapeCompatibility,
+  assertFlagShapeCompatibility,
+  assertLineworkShapeCompatibility,
+  assertStructuredStyleSpec,
+  StyleService
+} from '../services/style/StyleService.js';
 import { TransformService } from '../services/transform/TransformService.js';
 import type { EngineContext } from './EngineContext.js';
 
@@ -111,6 +117,7 @@ export function createEngineContext(options: EarthOptions = {}): EngineContext {
         else assertStructuredStyleSpec(state.style);
         const definition = shapes.get(state.type);
         assertCalloutShapeCompatibility(state.style, definition);
+        assertFlagShapeCompatibility(state.style, definition);
         assertLineworkShapeCompatibility(state.style, definition);
         definition.presentation?.validateStyle?.(state.style);
       }
@@ -401,6 +408,13 @@ function defaultStyle(state: ShapeState): ElementStyleState {
       strokes: [{ color: '#1677ff', width: 2 }],
       fill: { type: 'solid', color: 'rgba(255, 255, 255, 0.92)' },
       text: { text: '文本', fontSize: 14, fill: { type: 'solid', color: '#16324f' }, padding: [8, 12, 8, 12], maxWidth: 240 }
+    };
+  }
+  if (state.type === 'rectangle-flag' || state.type === 'triangle-flag') {
+    return {
+      strokes: [{ color: '#1677ff', width: 2 }],
+      fill: { type: 'solid', color: 'rgba(255, 255, 255, 0.92)' },
+      text: { text: '文本', fontSize: 14, fill: { type: 'solid', color: '#16324f' }, padding: [4, 6, 4, 6] }
     };
   }
   if (state.type === 'point') return stylePresets['point-default'];

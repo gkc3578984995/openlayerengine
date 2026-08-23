@@ -1,4 +1,4 @@
-import type { RenderGeometryState } from '../shape/types.js';
+import type { PresentationGeometryState } from '../shape/types.js';
 import type { StyleSpec } from '../style/types.js';
 
 export interface LayerRenderFrame {
@@ -41,7 +41,7 @@ export interface LayerRenderPrimitive {
   /** Runtime 生命周期内稳定的图元位置；旧动画可省略并由 Adapter 生成兼容键。 */
   readonly slotKey?: string;
   /** 本次渲染的几何快照。 */
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   /** 本次渲染的结构化样式。 */
   readonly style: StyleSpec;
   /** 作用于完整图元的透明度。 */

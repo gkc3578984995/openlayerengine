@@ -28,12 +28,13 @@ import type {
   EditInteractionSpec
 } from '../../../core/ports/EditInteractionPort.js';
 import { defaultErrorReporter, type ErrorReporter } from '../../../core/ports/ErrorReporter.js';
-import type { RenderGeometryState } from '../../../core/shape/types.js';
+import type { PresentationGeometryState, RenderGeometryState } from '../../../core/shape/types.js';
 import type { ElementStyleState } from '../../../core/style/types.js';
 import type { FeatureBinding, ProjectionSuppressionLease } from '../FeatureBinding.js';
+import { createOpenLayersGeometry, projectRenderGeometry } from '../GeometryCodec.js';
 import { markInternalTransientLayer } from '../internalLayerRole.js';
 import type { LayerAdapter } from '../LayerAdapter.js';
-import { createPresentedPolygonGeometry, PresentedPolygonGeometry, updatePresentationLabel } from '../PresentedPolygonGeometry.js';
+import { PresentedPolygonGeometry, updatePresentationLabel } from '../PresentedPolygonGeometry.js';
 import type { StyleCompiler } from '../style/StyleCompiler.js';
 import {
   EDIT_CONTROL_ANCHOR_HIT_RADIUS,
@@ -59,7 +60,7 @@ interface RenderBundle {
   /** 以稳定编辑世界坐标建立的锚点索引，展示世界变化时可在双缓冲间共享。 */
   anchorIndex: RBush<IndexedAnchor>;
   underlay: EditFeature | undefined;
-  underlayGeometryState: RenderGeometryState | undefined;
+  underlayGeometryState: PresentationGeometryState | undefined;
   underlayWorldOffset: number;
   /** 按稳定逻辑槽位复用预览、底图和锚点 Feature。 */
   readonly pool: Map<string, EditFeature>;
@@ -73,10 +74,10 @@ interface IndexedAnchor {
 
 /** 一帧编辑预览在写入屏幕外缓冲前完成校验的不可变计划。 */
 interface RenderPlan {
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   readonly style: ReturnType<StyleCompiler['compile']>;
   readonly anchors: readonly EditInteractionAnchor[];
-  readonly underlayGeometry: RenderGeometryState | undefined;
+  readonly underlayGeometry: PresentationGeometryState | undefined;
   readonly underlayStyle: ReturnType<StyleCompiler['compile']> | undefined;
 }
 
@@ -264,7 +265,7 @@ class OpenLayersEditInteractionHandle implements EditInteractionHandle {
   /** 屏幕外等待下一帧更新的双缓冲预览。 */
   #staging: RenderBundle | undefined;
   /** 首次成功渲染时冻结的底图几何。 */
-  #underlayGeometry: RenderGeometryState | undefined;
+  #underlayGeometry: PresentationGeometryState | undefined;
   /** 首次成功渲染时冻结的底图样式。 */
   #underlayStyle: ReturnType<StyleCompiler['compile']> | undefined;
   /** 最近一次成功编译的 Element 样式引用。 */
@@ -1133,9 +1134,9 @@ function validateRenderState(state: Readonly<EditInteractionRenderState>): Reado
 /** 在写入屏幕外缓冲前校验并冻结一帧完整渲染计划。 */
 function prepareRenderPlan(
   state: Readonly<EditInteractionRenderState>,
-  geometry: RenderGeometryState,
+  geometry: PresentationGeometryState,
   style: ReturnType<StyleCompiler['compile']>,
-  existingUnderlayGeometry: RenderGeometryState | undefined,
+  existingUnderlayGeometry: PresentationGeometryState | undefined,
   existingUnderlayStyle: ReturnType<StyleCompiler['compile']> | undefined,
   includeUnderlay: boolean
 ): RenderPlan {
@@ -1151,8 +1152,21 @@ function prepareRenderPlan(
 }
 
 /** 一次线性校验渲染几何；OpenLayers setter 会在当前调用内复制坐标。 */
-function validateRenderGeometry(state: RenderGeometryState): RenderGeometryState {
+function validateRenderGeometry(state: PresentationGeometryState): PresentationGeometryState {
   if (state === null || typeof state !== 'object') throw new InvalidArgumentError('Edit preview geometry must be an object');
+  if (state.type === 'geometry-collection') {
+    if (!Array.isArray(state.children) || state.children.length === 0) {
+      throw new InvalidArgumentError('Edit preview GeometryCollection children must be a non-empty array');
+    }
+    for (const child of state.children) {
+      if ((child as { readonly type?: unknown }).type === 'geometry-collection') {
+        throw new InvalidArgumentError('Edit preview GeometryCollection children cannot contain another GeometryCollection');
+      }
+      validateRenderGeometry(child);
+    }
+    if (state.label !== undefined) validatePresentationLabel(state.label);
+    return state;
+  }
   if (state.type === 'point') {
     assertCoordinate(state.coordinates);
     return state;
@@ -1176,6 +1190,17 @@ function validateRenderGeometry(state: RenderGeometryState): RenderGeometryState
     return state;
   }
   throw new InvalidArgumentError('Unknown edit preview geometry type');
+}
+
+function validatePresentationLabel(label: Readonly<{ readonly coordinate: Coordinate; readonly text: string; readonly visualScale?: number }>): void {
+  if (label === null || typeof label !== 'object' || Array.isArray(label)) {
+    throw new InvalidArgumentError('Edit preview presentation label must be an object');
+  }
+  assertCoordinate(label.coordinate);
+  if (typeof label.text !== 'string') throw new InvalidArgumentError('Edit preview presentation label text must be a string');
+  if (label.visualScale !== undefined && (!Number.isFinite(label.visualScale) || label.visualScale <= 0)) {
+    throw new InvalidArgumentError('Edit preview presentation label visualScale must be positive and finite');
+  }
 }
 
 /** 原位更新屏幕外缓冲中的 Feature、Geometry 与 Source 差异。 */
@@ -1280,8 +1305,27 @@ function coordinateForIndex(map: OlMap, coordinate: Coordinate): readonly [numbe
 }
 
 /** 只为展示副本平移渲染几何，不修改 Core 编辑世界中的快照。 */
-function presentationGeometry(state: RenderGeometryState, worldOffset: number): RenderGeometryState {
+function presentationGeometry(state: PresentationGeometryState, worldOffset: number): PresentationGeometryState {
   if (worldOffset === 0) return state;
+  if (state.type === 'geometry-collection') {
+    return Object.freeze({
+      type: state.type,
+      children: Object.freeze(state.children.map((child) => presentationRenderGeometry(child, worldOffset))),
+      ...(state.label === undefined
+        ? {}
+        : {
+            label: Object.freeze({
+              coordinate: shiftCoordinate(state.label.coordinate, worldOffset),
+              text: state.label.text,
+              ...(state.label.visualScale === undefined ? {} : { visualScale: state.label.visualScale })
+            })
+          })
+    });
+  }
+  return presentationRenderGeometry(state, worldOffset);
+}
+
+function presentationRenderGeometry(state: RenderGeometryState, worldOffset: number): RenderGeometryState {
   if (state.type === 'point') return Object.freeze({ type: 'point', coordinates: shiftCoordinate(state.coordinates, worldOffset) });
   if (state.type === 'polyline') {
     return Object.freeze({ type: 'polyline', coordinates: Object.freeze(state.coordinates.map((value) => shiftCoordinate(value, worldOffset))) });
@@ -1382,8 +1426,15 @@ function sameFeatureSequence(left: readonly EditFeature[], right: readonly EditF
   return left.length === right.length && left.every((feature, index) => feature === right[index]);
 }
 
-function renderGeometryIsFrozen(state: RenderGeometryState): boolean {
+function renderGeometryIsFrozen(state: PresentationGeometryState): boolean {
   if (!Object.isFrozen(state)) return false;
+  if (state.type === 'geometry-collection') {
+    return (
+      Object.isFrozen(state.children) &&
+      state.children.every(renderGeometryIsFrozen) &&
+      (state.label === undefined || (Object.isFrozen(state.label) && Object.isFrozen(state.label.coordinate)))
+    );
+  }
   if (state.type === 'point') return Object.isFrozen(state.coordinates);
   if (state.type === 'polyline') return Object.isFrozen(state.coordinates) && state.coordinates.every(Object.isFrozen);
   if (state.type === 'polygon') {
@@ -1394,7 +1445,22 @@ function renderGeometryIsFrozen(state: RenderGeometryState): boolean {
 }
 
 /** 深拷贝并校验渲染几何，避免调用方在缓冲切换后修改输入数组。 */
-function snapshotRenderGeometry(state: RenderGeometryState): RenderGeometryState {
+function snapshotRenderGeometry(state: PresentationGeometryState): PresentationGeometryState {
+  if (state.type === 'geometry-collection') {
+    return Object.freeze({
+      type: state.type,
+      children: Object.freeze(state.children.map((child) => snapshotRenderGeometry(child) as RenderGeometryState)),
+      ...(state.label === undefined
+        ? {}
+        : {
+            label: Object.freeze({
+              coordinate: Object.freeze(copyCoordinate(state.label.coordinate)) as Coordinate,
+              text: state.label.text,
+              ...(state.label.visualScale === undefined ? {} : { visualScale: state.label.visualScale })
+            })
+          })
+    });
+  }
   if (state.type === 'point') return Object.freeze({ type: 'point', coordinates: Object.freeze(copyCoordinate(state.coordinates)) });
   if (state.type === 'polyline') {
     return Object.freeze({
@@ -1423,15 +1489,16 @@ function snapshotRenderGeometry(state: RenderGeometryState): RenderGeometryState
   throw new InvalidArgumentError('Unknown edit preview geometry type');
 }
 
-function createGeometry(state: RenderGeometryState): Geometry {
-  if (state.type === 'point') return new Point(state.coordinates as unknown as number[]);
-  if (state.type === 'polyline') return new LineString(state.coordinates as unknown as number[][]);
-  if (state.type === 'polygon') return createPresentedPolygonGeometry(state);
-  return new Circle(state.center as unknown as number[], state.radius);
+function createGeometry(state: PresentationGeometryState): Geometry {
+  return createOpenLayersGeometry(state);
 }
 
 /** 类型不变时原位更新几何，并跳过坐标完全相同的 setter。 */
-function updateFeatureGeometry(feature: EditFeature, state: RenderGeometryState, worldOffset = 0): void {
+function updateFeatureGeometry(feature: EditFeature, state: PresentationGeometryState, worldOffset = 0): void {
+  if (state.type === 'geometry-collection') {
+    projectRenderGeometry(feature, state, worldOffset);
+    return;
+  }
   const geometry = feature.getGeometry();
   if (state.type === 'polyline' && geometry instanceof LineString && updateLineStringFlatCoordinates(geometry, state.coordinates, worldOffset)) return;
   if (

@@ -65,6 +65,8 @@ export const publicApiManifest = {
     'DescriptorListItem',
     'DescriptorPatch',
     'DescriptorSpec',
+    'FlagSizeMode',
+    'FlagStyleSpec',
     'DrawOptions',
     'DrawService',
     'DrawSession',

@@ -296,6 +296,50 @@ describe('ElementService', () => {
     expect(explicit.state.geometry).toMatchObject({ referenceResolution: 8 });
   });
 
+  it('materializes Flag resolution once and preserves signed size across update and copy', () => {
+    let resolution = 4;
+    const presentation = createTestShapePresentation(() => resolution);
+    const { elements } = setup(['flag', 'flag-copy', 'explicit-flag'], identityShapeProjection, presentation);
+    const flag = elements.add({
+      geometry: { type: 'rectangle-flag', poleBase: [10, 20], size: [-160, 120] }
+    });
+
+    expect(flag.state.geometry).toEqual({
+      type: 'rectangle-flag',
+      poleBase: [10, 20],
+      size: [-160, 120],
+      referenceResolution: 4
+    });
+    expect(Object.isFrozen(flag.state.geometry)).toBe(true);
+    if (flag.state.geometry.type !== 'rectangle-flag') throw new Error('Expected a Rectangle Flag state');
+    expect(Object.isFrozen(flag.state.geometry.poleBase)).toBe(true);
+    expect(Object.isFrozen(flag.state.geometry.size)).toBe(true);
+
+    resolution = 1;
+    flag.update({ geometry: { type: 'rectangle-flag', poleBase: [30, 40], size: [90, 80] } });
+    expect(flag.state.geometry).toEqual({
+      type: 'rectangle-flag',
+      poleBase: [30, 40],
+      size: [90, 80],
+      referenceResolution: 4
+    });
+
+    const copy = elements.copy(flag.id, {
+      geometry: { type: 'rectangle-flag', poleBase: [50, 60], size: [-70, 100] }
+    });
+    expect(copy.state.geometry).toEqual({
+      type: 'rectangle-flag',
+      poleBase: [50, 60],
+      size: [-70, 100],
+      referenceResolution: 4
+    });
+
+    const explicit = elements.add({
+      geometry: { type: 'triangle-flag', poleBase: [0, 0], size: [80, 100], referenceResolution: 8 }
+    });
+    expect(explicit.state.geometry).toMatchObject({ type: 'triangle-flag', referenceResolution: 8 });
+  });
+
   it('rejects an unresolved Callout atomically when the current View has no valid resolution', () => {
     const presentation = createTestShapePresentation(() => Number.NaN);
     const { elements, store } = setup([], identityShapeProjection, presentation);

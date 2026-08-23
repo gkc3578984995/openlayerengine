@@ -33,7 +33,15 @@ import type { TransformTooltipPort, TransformTooltipViewHandle } from '../../cor
 import type { TransientAnimationHandle, TransientAnimationPort } from '../../core/ports/TransientAnimationPort.js';
 import type { ShapeRegistry } from '../../core/shape/ShapeRegistry.js';
 import { isTrustedTransformDefinition, isTrustedShapeMoveDefinition, moveTrustedShapeState } from '../../core/shape/trustedRender.js';
-import type { ControlPointHandle, ControlPointInsertion, RenderGeometryState, ShapeDefinition, ShapeInput, ShapeState } from '../../core/shape/types.js';
+import type {
+  ControlPointHandle,
+  ControlPointInsertion,
+  PresentationGeometryState,
+  RenderGeometryState,
+  ShapeDefinition,
+  ShapeInput,
+  ShapeState
+} from '../../core/shape/types.js';
 import { isNativeStyleRef, type IconSymbolSpec, type StyleSpec, type TextSpec } from '../../core/style/types.js';
 import type { ElementChangeSet, ElementGeneration, ElementRevision } from '../../core/transaction/types.js';
 import type { InteractionCoordinator } from '../events/InteractionCoordinator.js';
@@ -1662,24 +1670,34 @@ function multiplyScale(value: IconSymbolSpec['scale'] | TextSpec['scale'] | unde
 }
 
 /** 从最终 presentation 几何计算工具栏默认锚点位置。 */
-function toolbarPosition(geometry: RenderGeometryState): Coordinate {
+function toolbarPosition(geometry: PresentationGeometryState): Coordinate {
   if (geometry.type === 'point') return cloneCoordinate(geometry.coordinates);
   if (geometry.type === 'circle') return [geometry.center[0] + geometry.radius, geometry.center[1] + geometry.radius];
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
-  if (geometry.type === 'polyline') {
-    for (const coordinate of geometry.coordinates) {
-      maxX = Math.max(maxX, coordinate[0]);
-      maxY = Math.max(maxY, coordinate[1]);
-    }
-  } else {
-    for (const ring of geometry.coordinates) {
-      for (const coordinate of ring) {
+  const include = (candidate: RenderGeometryState): void => {
+    if (candidate.type === 'point') {
+      maxX = Math.max(maxX, candidate.coordinates[0]);
+      maxY = Math.max(maxY, candidate.coordinates[1]);
+    } else if (candidate.type === 'circle') {
+      maxX = Math.max(maxX, candidate.center[0] + candidate.radius);
+      maxY = Math.max(maxY, candidate.center[1] + candidate.radius);
+    } else if (candidate.type === 'polyline') {
+      for (const coordinate of candidate.coordinates) {
         maxX = Math.max(maxX, coordinate[0]);
         maxY = Math.max(maxY, coordinate[1]);
       }
+    } else {
+      for (const ring of candidate.coordinates) {
+        for (const coordinate of ring) {
+          maxX = Math.max(maxX, coordinate[0]);
+          maxY = Math.max(maxY, coordinate[1]);
+        }
+      }
     }
-  }
+  };
+  if (geometry.type === 'geometry-collection') geometry.children.forEach(include);
+  else include(geometry);
   return [maxX, maxY];
 }
 

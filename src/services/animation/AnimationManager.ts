@@ -25,7 +25,7 @@ import type { ShapeProjectionPort } from '../../core/ports/ShapeProjectionPort.j
 import type { TransientAnimationHandle, TransientAnimationPort, TransientAnimationSpec } from '../../core/ports/TransientAnimationPort.js';
 import type { ShapeRegistry } from '../../core/shape/ShapeRegistry.js';
 import { calculateRenderGeometryExtent, type RenderGeometryExtent } from '../../core/shape/geometryDetails.js';
-import type { RenderGeometryState } from '../../core/shape/types.js';
+import type { PresentationGeometryState, RenderGeometryState, RenderTextLabel } from '../../core/shape/types.js';
 import { isNativeStyleRef, type StyleSpec } from '../../core/style/types.js';
 import { styleVisualOutsetPx } from '../../core/style/visualOutset.js';
 import type { ElementChangeSet, ElementGeneration, ElementRevision } from '../../core/transaction/types.js';
@@ -163,7 +163,7 @@ interface PreparedElementState {
   /** 深冻结的元素状态。 */
   readonly state: Readonly<ElementState>;
   /** 只在状态版本变化时生成一次的深冻结渲染几何。 */
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   /** 规范渲染几何的保守 View 坐标范围。 */
   readonly bounds: RenderBounds | undefined;
   /** 规范样式相对 Geometry 的最大 CSS 像素外扩；undefined 表示不可安全裁剪。 */
@@ -194,7 +194,7 @@ interface AnimationRecordRenderProfile {
 /** Session 当前持有的预览输入；没有动画记录时只保留引用，延迟到 play 再准备帧数据。 */
 interface ActivePreviewState {
   readonly state: Readonly<ElementState>;
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
 }
 
 interface DetachedAnimationOverlay {
@@ -361,7 +361,7 @@ export class AnimationManagerImpl implements AnimationManager, AnimationControlP
       const prepared = this.#preparePrintState(committed, frame);
 
       let targetOpacity = 1;
-      let effectiveGeometry: RenderGeometryState | undefined = prepared.geometry;
+      let effectiveGeometry: PresentationGeometryState | undefined = prepared.geometry;
       let effectiveReveal: AnimationFrameBuffer['targetReveal'];
       const detached: Array<{
         readonly record: ElementRecord;
@@ -736,7 +736,7 @@ export class AnimationManagerImpl implements AnimationManager, AnimationControlP
   }
 
   /** 设置交互期间优先渲染的 Session 工作态，不写回 ElementStore。 */
-  setPreview(state: Readonly<ElementState>, geometry: RenderGeometryState): void {
+  setPreview(state: Readonly<ElementState>, geometry: PresentationGeometryState): void {
     this.#assertActive();
     if (state === null || typeof state !== 'object') throw new InvalidArgumentError('Animation preview must be an Element state');
     const elementId = nonEmptyString(state.id, 'Animation preview Element id');
@@ -1307,7 +1307,7 @@ export class AnimationManagerImpl implements AnimationManager, AnimationControlP
       const sampled: ElementRecord[] = [];
       let removesPresentationAfterFrame = false;
       let targetOpacity = 1;
-      let effectiveGeometry: RenderGeometryState | undefined = prepared.geometry;
+      let effectiveGeometry: PresentationGeometryState | undefined = prepared.geometry;
       let effectiveReveal: AnimationFrameBuffer['targetReveal'];
       const hasPresentationModifier = group.some(
         ({ definition }) => definition.writeDomains.has('target-opacity') || definition.writeDomains.has('target-geometry')
@@ -1745,7 +1745,9 @@ function detachAnimationFrame(buffer: AnimationFrameBuffer): DetachedAnimationFr
   });
 }
 
-function cloneRenderGeometry(geometry: RenderGeometryState): RenderGeometryState {
+function cloneRenderGeometry(geometry: RenderGeometryState): RenderGeometryState;
+function cloneRenderGeometry(geometry: PresentationGeometryState): PresentationGeometryState;
+function cloneRenderGeometry(geometry: PresentationGeometryState): PresentationGeometryState {
   if (geometry.type === 'point') {
     return Object.freeze({ type: 'point', coordinates: clonePrintCoordinate(geometry.coordinates) });
   }
@@ -1756,21 +1758,29 @@ function cloneRenderGeometry(geometry: RenderGeometryState): RenderGeometryState
     });
   }
   if (geometry.type === 'polygon') {
-    const label =
-      geometry.label === undefined
-        ? undefined
-        : Object.freeze({
-            coordinate: clonePrintCoordinate(geometry.label.coordinate),
-            text: geometry.label.text,
-            ...(geometry.label.visualScale === undefined ? {} : { visualScale: geometry.label.visualScale })
-          });
+    const label = cloneRenderTextLabel(geometry.label);
     return Object.freeze({
       type: 'polygon',
       coordinates: Object.freeze(geometry.coordinates.map((ring) => Object.freeze(ring.map(clonePrintCoordinate)))),
       ...(label === undefined ? {} : { label })
     });
   }
-  return Object.freeze({ type: 'circle', center: clonePrintCoordinate(geometry.center), radius: geometry.radius });
+  if (geometry.type === 'circle') return Object.freeze({ type: 'circle', center: clonePrintCoordinate(geometry.center), radius: geometry.radius });
+  const label = cloneRenderTextLabel(geometry.label);
+  return Object.freeze({
+    type: 'geometry-collection',
+    children: Object.freeze(geometry.children.map((child) => cloneRenderGeometry(child) as RenderGeometryState)),
+    ...(label === undefined ? {} : { label })
+  });
+}
+
+function cloneRenderTextLabel(label: RenderTextLabel | undefined): RenderTextLabel | undefined {
+  if (label === undefined) return undefined;
+  return Object.freeze({
+    coordinate: clonePrintCoordinate(label.coordinate),
+    text: label.text,
+    ...(label.visualScale === undefined ? {} : { visualScale: label.visualScale })
+  });
 }
 
 function clonePrintCoordinate(coordinate: Coordinate): Coordinate {
@@ -1894,7 +1904,7 @@ function createAnimationRecordRenderProfile(
   return Object.freeze({ slots, slotReservations, presentationReservation, disableViewportCulling, visualOutsetPx });
 }
 
-function freezeRenderGeometry(geometry: RenderGeometryState): RenderGeometryState {
+function freezeRenderGeometry(geometry: PresentationGeometryState): PresentationGeometryState {
   if (geometry.type === 'point') {
     Object.freeze(geometry.coordinates);
   } else if (geometry.type === 'polyline') {
@@ -1910,16 +1920,31 @@ function freezeRenderGeometry(geometry: RenderGeometryState): RenderGeometryStat
       Object.freeze(geometry.label.coordinate);
       Object.freeze(geometry.label);
     }
-  } else {
+  } else if (geometry.type === 'circle') {
     Object.freeze(geometry.center);
+  } else {
+    for (const child of geometry.children) freezeRenderGeometry(child);
+    Object.freeze(geometry.children);
+    if (geometry.label !== undefined) {
+      Object.freeze(geometry.label.coordinate);
+      Object.freeze(geometry.label);
+    }
   }
   return Object.freeze(geometry);
 }
 
 /** 计算规范渲染几何的 View 坐标范围；非法输入按不可裁剪处理。 */
-function renderGeometryBounds(geometry: RenderGeometryState): RenderBounds | undefined {
+function renderGeometryBounds(geometry: PresentationGeometryState): RenderBounds | undefined {
   try {
-    return calculateRenderGeometryExtent(geometry);
+    if (geometry.type !== 'geometry-collection') return calculateRenderGeometryExtent(geometry);
+    if (geometry.children.length === 0) return undefined;
+    const extents = geometry.children.map(calculateRenderGeometryExtent);
+    return Object.freeze([
+      Math.min(...extents.map((extent) => extent[0])),
+      Math.min(...extents.map((extent) => extent[1])),
+      Math.max(...extents.map((extent) => extent[2])),
+      Math.max(...extents.map((extent) => extent[3]))
+    ]);
   } catch {
     return undefined;
   }

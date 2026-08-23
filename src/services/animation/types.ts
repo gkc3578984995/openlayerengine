@@ -1,7 +1,7 @@
 import type { AnimationChannel, AnimationSpec, AnimationStatus } from '../../core/animation/types.js';
 import type { ElementSelector, ElementState } from '../../core/element/types.js';
 import type { LayerRenderPathReveal } from '../../core/ports/LayerRenderPort.js';
-import type { RenderGeometryState, ShapeDefinition, ShapeState } from '../../core/shape/types.js';
+import type { PresentationGeometryState, RenderGeometryState, ShapeDefinition, ShapeState } from '../../core/shape/types.js';
 import type { StyleSpec } from '../../core/style/types.js';
 
 /** 控制一组由同次播放请求启动的动画。 */
@@ -126,7 +126,7 @@ export interface AnimationTargetProfile {
   /** 已转换到当前 View 工作单位的 Shape 状态。 */
   readonly viewShape: ShapeState;
   /** Shape 状态生成的渲染几何。 */
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   /** 当前结构化样式。 */
   readonly style: StyleSpec;
   /** 当前 Shape 的能力和动画 provider。 */

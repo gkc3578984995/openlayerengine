@@ -21,6 +21,14 @@ const validCallout: ElementCreateInput = {
   geometry: { type: 'callout', anchor: [0, 0], center: [10, 10], size: [160, 56] },
   style: { text: { text: 'Callout', maxWidth: 240 }, fill: { type: 'solid', color: '#fff' }, strokes: [{ color: '#111' }] }
 };
+const validRectangleFlag: ElementCreateInput = {
+  geometry: { type: 'rectangle-flag', poleBase: [0, 0], size: [160, 200] },
+  style: { text: { text: 'Rectangle flag' }, flag: { sizeMode: 'map' }, fill: { type: 'solid', color: '#fff' }, strokes: [{ color: '#111' }] }
+};
+const validTriangleFlag: ElementCreateInput = {
+  geometry: { type: 'triangle-flag', poleBase: [0, 0], size: [-160, 200] },
+  style: { text: { text: 'Triangle flag' }, flag: { sizeMode: 'screen' } }
+};
 const flatPoint: ElementCreateInput = { geometry: { type: 'point', controlPoints: [120, 0] } };
 const flatPolyline: ShapeInput<'polyline'> = { type: 'polyline', controlPoints: [120, 0, 110, 0] };
 const projectedCenter: number[] = fromLonLat([120, 0]);
@@ -41,6 +49,8 @@ const undefinedVisible: ElementCreateInput = { geometry: { type: 'point', contro
 const invalidCircle: ElementCreateInput = { geometry: { type: 'circle', controlPoints: [[0, 0]] } };
 // @ts-expect-error callout requires a CSS-pixel size tuple
 const invalidCallout: ElementCreateInput = { geometry: { type: 'callout', anchor: [0, 0], center: [10, 10] } };
+// @ts-expect-error flags require a signed-width and positive-height size tuple
+const invalidFlag: ElementCreateInput = { geometry: { type: 'rectangle-flag', poleBase: [0, 0] }, style: { text: { text: 'Flag' } } };
 
 declare const element: Element<{ label: string }>;
 element.update({ geometry: { type: 'point', controlPoints: [1, 2] } });
@@ -61,6 +71,8 @@ void [
   validPoint,
   validCircle,
   validCallout,
+  validRectangleFlag,
+  validTriangleFlag,
   flatPoint,
   flatPolyline,
   circleFromOpenLayers,
@@ -72,6 +84,7 @@ void [
   undefinedVisible,
   invalidCircle,
   invalidCallout,
+  invalidFlag,
   geometryDetails,
   renderGeometry,
   mapExtent,

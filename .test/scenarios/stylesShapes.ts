@@ -69,7 +69,9 @@ const shapeLabels: Record<ShapeType, string> = {
   'lune-polygon': '弓形面',
   'lune-polyline': '弓形线',
   'curve-polyline': '曲线',
-  callout: '文本标注框'
+  callout: '文本标注框',
+  'rectangle-flag': '矩形旗',
+  'triangle-flag': '三角旗'
 };
 
 const presetLabels: Record<StylePresetName, string> = {
@@ -84,6 +86,8 @@ const presetLabels: Record<StylePresetName, string> = {
 };
 
 const lineShapeTypes = new Set<ShapeType>(['polyline', 'lune-polyline', 'curve-polyline']);
+const isTextAnnotationType = (type: ShapeType): type is 'callout' | 'rectangle-flag' | 'triangle-flag' =>
+  type === 'callout' || type === 'rectangle-flag' || type === 'triangle-flag';
 
 const lineworkBoardSamples: readonly LineworkBoardSample[] = [
   {
@@ -229,6 +233,7 @@ export const stylesShapesScenario: ScenarioDefinition = {
     '默认检查“丰富路径线型”，再切换“全部内置图形”“内置样式”“纹理填充”“完整样式”“三种 nativeStyle”面板逐项确认可视结果。',
     '在线型面板检查 14px 单轨装饰、10px 双轨净间隙、Polyline 内外与居中衬色、Polygon 内外与居中衬色、端帽连接、中点文本及曲线。',
     '在 ShapeType 下拉框选择图形，分别应用结构化 StyleSpec、StylePatch、内置 preset、Style、Style[] 和 StyleFunction。',
+    '在全部内置图形面板检查矩形旗向右、负宽三角旗向左；分别使用 map / screen 尺寸模式，并确认长文本只在旗面内换行和省略。',
     '在完整样式面板检查图片偏移/锚点、文本字体/背景、多描边，以及四种箭头 placement。',
     '确认状态区列出全部 shapeTypes 和 8 种 stylePresets，自动检查全部通过。'
   ],
@@ -317,12 +322,33 @@ export const stylesShapesScenario: ScenarioDefinition = {
       'point-default'
     );
     const styleActions = context.actions(editing);
+    context.note(
+      editing,
+      'Callout 与两种 Flag 是结构化文字注记：必须保留 text；Flag 不接受 nativeStyle、Linework 或文字 offset/背景。默认图形面板专门用于验收它们的合法样式。',
+      '提示'
+    );
+    const rejectTextAnnotationStyle = (type: ShapeType, label: string, style: StyleInput): boolean => {
+      if (!isTextAnnotationType(type)) return false;
+      const id = shapeElementId(type);
+      const before = earth.elements.get(id)?.state.style;
+      let rejected = false;
+      let reason = '未抛错';
+      try {
+        earth.styles.set({ id }, style);
+      } catch (error) {
+        rejected = true;
+        reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      }
+      context.check(`${label} 对文本注记被原子拒绝`, rejected && earth.elements.get(id)?.state.style === before, { type, reason });
+      return true;
+    };
     context.button(
       styleActions,
       'StyleService.set() 结构化样式',
       () => {
-        const selector = { id: shapeElementId(selectedShape.value as ShapeType) };
-        const style: StyleInput = completeStructuredStyle(`结构化 ${selectedShape.value}`);
+        const type = selectedShape.value as ShapeType;
+        const selector = { id: shapeElementId(type) };
+        const style: StyleInput = interactiveStructuredStyle(type, `结构化 ${selectedShape.value}`);
         earth.styles.set(selector, style);
         showBoard(earth, 'style-shapes', [0, 0], 2.25);
         context.status('结构化 style', earth.elements.get(selector.id)?.state.style);
@@ -332,9 +358,10 @@ export const stylesShapesScenario: ScenarioDefinition = {
       '主要'
     );
     context.button(styleActions, 'StyleService.patch() 深度补丁', () => {
-      const id = shapeElementId(selectedShape.value as ShapeType);
-      earth.styles.set({ id }, completeStructuredStyle(`补丁前 ${selectedShape.value}`));
-      const patch: StylePatch = {
+      const type = selectedShape.value as ShapeType;
+      const id = shapeElementId(type);
+      earth.styles.set({ id }, interactiveStructuredStyle(type, `补丁前 ${selectedShape.value}`));
+      const generalPatch: StylePatch = {
         symbol: {
           type: 'circle',
           radius: 11,
@@ -354,15 +381,21 @@ export const stylesShapesScenario: ScenarioDefinition = {
         decorations: [{ type: 'arrow', placement: 'end', offset: 6 }],
         zIndex: 120
       };
+      const patch = isTextAnnotationType(type) ? textAnnotationPatch(type, `已 patch：${selectedShape.value}`) : generalPatch;
       earth.styles.patch({ id }, patch);
       showBoard(earth, 'style-shapes', [0, 0], 2.25);
       context.status('StylePatch 结果', earth.elements.get(id)?.state.style);
-      context.check('patch() 更新全部 StylePatch 根字段', earth.elements.get(id)?.state.style !== undefined);
+      context.check(
+        isTextAnnotationType(type) ? 'patch() 保持文本注记合法样式' : 'patch() 更新全部 StylePatch 根字段',
+        earth.elements.get(id)?.state.style !== undefined
+      );
       earth.map.renderSync();
     });
     context.button(styleActions, 'StyleService.set() 应用 preset', () => {
       const id = shapeElementId(selectedShape.value as ShapeType);
+      const type = selectedShape.value as ShapeType;
       const presetName = selectedPreset.value as StylePresetName;
+      if (rejectTextAnnotationStyle(type, '不含必需文字的 preset', stylePresets[presetName])) return;
       earth.styles.set({ id }, stylePresets[presetName]);
       showBoard(earth, 'style-shapes', [0, 0], 2.25);
       context.status('已应用 preset', { id, presetName });
@@ -371,7 +404,9 @@ export const stylesShapesScenario: ScenarioDefinition = {
     });
     context.button(styleActions, 'StyleService.set() 原生 Style', () => {
       const id = shapeElementId(selectedShape.value as ShapeType);
+      const type = selectedShape.value as ShapeType;
       const nativeStyle = createNativeFeatureStyle('原生 Style', '#fa541c', 12, 200);
+      if (rejectTextAnnotationStyle(type, 'nativeStyle=Style', { nativeStyle })) return;
       earth.styles.set({ id }, { nativeStyle });
       showBoard(earth, 'style-shapes', [0, 0], 2.25);
       context.status('nativeStyle=Style 目标', id);
@@ -380,7 +415,9 @@ export const stylesShapesScenario: ScenarioDefinition = {
     });
     context.button(styleActions, 'StyleService.set() 原生 Style[]', () => {
       const id = shapeElementId(selectedShape.value as ShapeType);
+      const type = selectedShape.value as ShapeType;
       const nativeStyle = [createNativeFeatureStyle('原生 Style[]', '#13c2c2', 15, 210), createNativeFeatureStyle('', '#ffffff', 6, 211)];
+      if (rejectTextAnnotationStyle(type, 'nativeStyle=Style[]', { nativeStyle })) return;
       earth.styles.set({ id }, { nativeStyle });
       showBoard(earth, 'style-shapes', [0, 0], 2.25);
       context.status('nativeStyle=Style[] 目标', id);
@@ -389,8 +426,10 @@ export const stylesShapesScenario: ScenarioDefinition = {
     });
     context.button(styleActions, 'StyleService.set() 原生 StyleFunction', () => {
       const id = shapeElementId(selectedShape.value as ShapeType);
+      const type = selectedShape.value as ShapeType;
       const resolvedStyle = createNativeFeatureStyle('原生 StyleFunction', '#722ed1', 13, 220);
       const nativeStyle: StyleFunction = () => resolvedStyle;
+      if (rejectTextAnnotationStyle(type, 'nativeStyle=StyleFunction', { nativeStyle })) return;
       earth.styles.set({ id }, { nativeStyle });
       showBoard(earth, 'style-shapes', [0, 0], 2.25);
       context.status('nativeStyle=StyleFunction 目标', id);
@@ -622,7 +661,9 @@ function createShapeBoard(earth: Earth): void {
   shapeTypes.forEach((type, index) => {
     const column = index % 5;
     const row = Math.floor(index / 5);
-    const origin: Coordinate = [(column - 2) * 3_000_000, (1.5 - row) * 2_400_000];
+    const x = type === 'triangle-flag' ? 6_000_000 : (column - 2) * 3_000_000;
+    const y = type === 'rectangle-flag' || type === 'triangle-flag' ? -9_000_000 : (1.5 - row) * 2_400_000;
+    const origin: Coordinate = [x, y];
     earth.elements.add({
       id: shapeElementId(type),
       geometry: shapeGeometry(type, origin, 170_000),
@@ -871,6 +912,13 @@ function shapeGeometry(type: ShapeType, origin: Coordinate, unit: number): Shape
       size: [180, 68]
     };
   }
+  if (type === 'rectangle-flag' || type === 'triangle-flag') {
+    return {
+      type,
+      poleBase: [origin[0], origin[1] - unit * 1.8],
+      size: type === 'rectangle-flag' ? [112, 96] : [-112, 128]
+    };
+  }
   const template = shapeTemplates[type];
   return {
     type,
@@ -892,6 +940,25 @@ function shapeBoardStyle(type: ShapeType): StyleSpec {
         fill: { type: 'solid', color: '#16324f' },
         padding: [8, 12, 8, 12],
         maxWidth: 160
+      },
+      zIndex: 20
+    };
+  }
+  if (type === 'rectangle-flag' || type === 'triangle-flag') {
+    return {
+      flag: { sizeMode: type === 'rectangle-flag' ? 'map' : 'screen' },
+      strokes: [{ color, width: 3, lineJoin: 'round' }],
+      fill: { type: 'solid', color: colorWithAlpha(color, 0.38) },
+      text: {
+        text:
+          type === 'rectangle-flag'
+            ? '矩形旗使用 map 模式；长文字先换行，超过旗面可见行时显示省略号'
+            : '三角旗使用 screen 模式与负宽，旗面固定向左展开；剩余文字自动省略',
+        fontFamily: 'Microsoft YaHei, sans-serif',
+        fontSize: 12,
+        fontWeight: 'bold',
+        fill: { type: 'solid', color: '#16324f' },
+        padding: [6, 8, 6, 8]
       },
       zIndex: 20
     };
@@ -955,6 +1022,57 @@ function completeStructuredStyle(label: string): StyleSpec {
   };
 }
 
+function interactiveStructuredStyle(type: ShapeType, label: string): StyleSpec {
+  if (type === 'callout') {
+    return {
+      callout: { sizeMode: 'map' },
+      strokes: [{ color: '#1677ff', width: 4, lineJoin: 'round' }],
+      fill: { type: 'solid', color: 'rgba(219, 234, 254, 0.94)' },
+      text: {
+        text: `${label}；Callout 在框内自动换行`,
+        maxWidth: 180,
+        padding: [10, 14, 10, 14],
+        fontSize: 15,
+        fontWeight: 'bold',
+        fill: { type: 'solid', color: '#16324f' }
+      },
+      zIndex: 100
+    };
+  }
+  if (type === 'rectangle-flag' || type === 'triangle-flag') {
+    return {
+      flag: { sizeMode: type === 'rectangle-flag' ? 'map' : 'screen' },
+      strokes: [{ color: '#1677ff', width: 4, lineJoin: 'round' }],
+      fill: { type: 'solid', color: 'rgba(219, 234, 254, 0.94)' },
+      text: {
+        text: `${label}；旗面内先换行，超过可见行后显示省略号`,
+        padding: [7, 10, 7, 10],
+        fontSize: 14,
+        fontWeight: 'bold',
+        fill: { type: 'solid', color: '#16324f' }
+      },
+      zIndex: 100
+    };
+  }
+  return completeStructuredStyle(label);
+}
+
+function textAnnotationPatch(type: 'callout' | 'rectangle-flag' | 'triangle-flag', label: string): StylePatch {
+  return {
+    ...(type === 'callout' ? { callout: { sizeMode: 'screen' as const } } : { flag: { sizeMode: 'screen' as const } }),
+    strokes: [{ color: '#722ed1', width: 5, lineJoin: 'round' }],
+    fill: { type: 'solid', color: 'rgba(237, 233, 254, 0.94)' },
+    text: {
+      text: label,
+      fontSize: 15,
+      fontWeight: 'bold',
+      fill: { type: 'solid', color: '#531dab' },
+      padding: type === 'callout' ? [10, 14, 10, 14] : [7, 10, 7, 10]
+    },
+    zIndex: 120
+  };
+}
+
 function presetGeometry(name: StylePresetName, origin: Coordinate): ShapeState {
   if (name === 'point-default' || name === 'icon-default' || name === 'transform-handle') {
     return { type: 'point', controlPoints: [origin] };
@@ -1011,7 +1129,7 @@ function colorWithAlpha(color: string, alpha: number): Color {
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255, alpha];
 }
 
-const shapeTemplates: Record<Exclude<ShapeType, 'circle' | 'callout'>, readonly Coordinate[]> = {
+const shapeTemplates: Record<Exclude<ShapeType, 'circle' | 'callout' | 'rectangle-flag' | 'triangle-flag'>, readonly Coordinate[]> = {
   point: [[0, 0]],
   polyline: [
     [-2, -1],

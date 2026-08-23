@@ -60,6 +60,8 @@ export type {
   CalloutStyleSpec,
   CircleSymbolSpec,
   ElementStyleState,
+  FlagSizeMode,
+  FlagStyleSpec,
   IconSymbolSpec,
   InlinePathTextPlacementSpec,
   InlinePathTextSpec,

@@ -200,8 +200,8 @@ earth.elements.add({
 const toFlatCoordinatesCode = `import { toFlatCoordinates } from '@vrsim/earth-engine-ol';
 
 const geometry = element.state.geometry;
-if (geometry.type === 'circle') {
-  throw new Error('圆使用 center 与 radius，不包含 controlPoints');
+if (!('controlPoints' in geometry)) {
+  throw new Error('Circle、Callout 与 Flag 使用各自的参数字段，不包含 controlPoints');
 }
 
 const geographic = earth.view.toGeographicCoordinates(geometry.controlPoints);

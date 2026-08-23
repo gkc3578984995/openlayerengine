@@ -2,6 +2,7 @@ import { InvalidArgumentError } from '../../core/errors.js';
 import type { Coordinate } from '../../core/common/types.js';
 import type {
   ControlPointInsertion,
+  FlagShapeType,
   RenderGeometryState,
   ShapeCapability,
   ShapeAnimationProfile,
@@ -169,7 +170,7 @@ export function haveSamePlanarDirection(origin: Coordinate, first: Coordinate, s
 
 type ControlPointTopologyMode = 'fixed' | 'open' | 'closed' | 'arrow';
 
-interface ControlPointDefinitionOptions<T extends Exclude<ShapeType, 'circle' | 'callout'>> {
+interface ControlPointDefinitionOptions<T extends Exclude<ShapeType, 'circle' | 'callout' | FlagShapeType>> {
   readonly type: T;
   readonly previewMin: number;
   readonly completeMin: number;
@@ -279,7 +280,7 @@ export function assertFiniteRenderGeometry(geometry: RenderGeometryState): void 
   throw new InvalidArgumentError('Render geometry has an unsupported type');
 }
 
-export function createControlPointDefinition<T extends Exclude<ShapeType, 'circle' | 'callout'>>(
+export function createControlPointDefinition<T extends Exclude<ShapeType, 'circle' | 'callout' | FlagShapeType>>(
   options: ControlPointDefinitionOptions<T>
 ): ShapeDefinition<ShapeState<T>> {
   const hasCompleteCount = (count: number): boolean => count >= options.completeMin && (options.completeMax === undefined || count <= options.completeMax);

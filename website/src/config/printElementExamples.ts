@@ -6,7 +6,10 @@ export const PRINT_CATALOG_MODULE = 'print-demo-catalog';
 export const PRINT_NATIVE_MODULE = 'print-demo-native';
 export const PRINT_IMAGE_ELEMENT_COUNT = 2;
 export const PRINT_STRUCTURED_ELEMENT_COUNT = shapeTypes.length + PRINT_IMAGE_ELEMENT_COUNT;
-export const PRINT_AUTOMATIC_LEGEND_ITEM_COUNT = shapeTypes.filter((shapeType) => shapeType !== 'callout').length + PRINT_IMAGE_ELEMENT_COUNT;
+export const PRINT_AUTOMATIC_LEGEND_EXCLUDED_SHAPE_TYPES = Object.freeze(['callout', 'rectangle-flag', 'triangle-flag'] as const);
+const automaticLegendExcludedShapeTypes = new Set<ShapeType>(PRINT_AUTOMATIC_LEGEND_EXCLUDED_SHAPE_TYPES);
+export const PRINT_AUTOMATIC_LEGEND_ITEM_COUNT =
+  shapeTypes.filter((shapeType) => !automaticLegendExcludedShapeTypes.has(shapeType)).length + PRINT_IMAGE_ELEMENT_COUNT;
 
 export const PRINT_SPRITE_ICON_SOURCE =
   'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="96" height="48" viewBox="0 0 96 48"%3E%3Cpath d="M24 2C13 2 5 10 5 21c0 15 19 25 19 25s19-10 19-25C43 10 35 2 24 2z" fill="%231677ff" stroke="white" stroke-width="3"/%3E%3Ccircle cx="24" cy="20" r="7" fill="white"/%3E%3Cg transform="translate(48 0)"%3E%3Cpath d="M24 2C13 2 5 10 5 21c0 15 19 25 19 25s19-10 19-25C43 10 35 2 24 2z" fill="%23fa8c16" stroke="white" stroke-width="3"/%3E%3Ccircle cx="24" cy="20" r="7" fill="white"/%3E%3C/g%3E%3C/svg%3E';
@@ -106,6 +109,13 @@ function geometryFor(type: ShapeType, origin: readonly [number, number]): ShapeI
       size: [108, 50]
     };
   }
+  if (type === 'rectangle-flag' || type === 'triangle-flag') {
+    return {
+      type,
+      poleBase: origin,
+      size: [type === 'rectangle-flag' ? 84 : -84, 72]
+    };
+  }
   return createShapeExampleInput(type, origin, shapeScale);
 }
 
@@ -178,6 +188,23 @@ function styleFor(example: ShapeExample, index: number): StyleSpec {
         padding: [7, 9, 7, 9],
         offsetY: 0,
         overflow: true
+      },
+      zIndex: 40
+    };
+  }
+  if (example.type === 'rectangle-flag' || example.type === 'triangle-flag') {
+    return {
+      flag: { sizeMode: 'screen' },
+      strokes: [{ color, width: 2.5, lineJoin: 'round' }],
+      fill: { type: 'solid', color: colorWithAlpha(color, 0.15) },
+      text: {
+        text: example.type === 'rectangle-flag' ? '矩形旗自动换行与省略' : '三角旗负宽向左',
+        fontFamily: 'Microsoft YaHei, sans-serif',
+        fontSize: 11,
+        fontWeight: 600,
+        fill: { type: 'solid', color: '#0f172a' },
+        stroke: { color: '#ffffff', width: 3 },
+        padding: [6, 8, 6, 8]
       },
       zIndex: 40
     };

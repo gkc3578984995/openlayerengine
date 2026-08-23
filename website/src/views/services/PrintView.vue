@@ -393,10 +393,10 @@ const relatedTypes = [
               <code>printableLayerFactory</code>，不能只复制当前视图缓存。
             </p>
             <p>
-              默认场景使用 A3 纵向纸张，完整放入全部 21 种 <code>ShapeType</code>、圆形符号、两个自包含 SVG 图片 Point、纯色与五种纹理、多描边、
-              Decoration、Linework、Text 和 Callout。图片直接来自 Element 的结构化
-              <code>IconSymbolSpec</code>，自动图例会复用同一图片与裁剪、染色、缩放、旋转、锚点和透明度参数，不要求再次上传或填写地址。场景共 23 个
-              Element；Callout 按文字标注目标排除，因此自动图例为 22 项。
+              默认场景使用 A3 纵向纸张，完整放入全部 23 种 <code>ShapeType</code>、圆形符号、两个自包含 SVG 图片 Point、纯色与五种纹理、多描边、
+              Decoration、Linework、Text、Callout 和两种 Flag。图片直接来自 Element 的结构化
+              <code>IconSymbolSpec</code>，自动图例会复用同一图片与裁剪、染色、缩放、旋转、锚点和透明度参数，不要求再次上传或填写地址。场景共 25 个
+              Element；Callout 与两种 Flag 按文字注记目标排除，因此自动图例仍为 22 项。
             </p>
             <p>切换到“nativeStyle 告警边界”可单独验证无法反向解析的运行时样式。</p>
           </template>
@@ -478,8 +478,8 @@ const relatedTypes = [
             >图例始终位于地图内部，可在左上、右上、左下、右下四个位置中选择，默认左下。最终范围内的库内结构化 StyleSpec
             会按点、线、面、图片和组合符号的规范样例重新绘制：PatternFill、多描边、Decoration、Linework，以及图片的雪碧裁剪、染色、缩放、旋转、锚点和透明度都不需要用户重复配置。
             顶层 Text 和 <code>linework.inlineText</code> 仍完整出现在地图与打印成品中，但会从图例样式快照中移除；只要所属 Element
-            还有可见的基础符号、描边、填充或非文字 Linework，其基础几何符号仍照常进入图例。Callout 同样保留在地图与打印成品中，但整个 Callout Element
-            不参与自动图例。只有 nativeStyle、任意 StyleFunction 或依赖外部运行时闭包的样式无法可靠反向恢复，才按 Layer 聚合为占位项并要求确认。内置第 3
+            还有可见的基础符号、描边、填充或非文字 Linework，其基础几何符号仍照常进入图例。Callout 与两种 Flag 同样保留在地图与打印成品中，但这些文字注记
+            Element 不参与自动图例。只有 nativeStyle、任意 StyleFunction 或依赖外部运行时闭包的样式无法可靠反向恢复，才按 Layer 聚合为占位项并要求确认。内置第 3
             屏默认保留完整命中计数；headless 显式设置 <code>showCounts: false</code> 时不生成
             count。纸张预览和最终成品不重复显示单目标的“（1）”，合并条目仍显示数量。手动列表支持按组折叠，自动来源以复选框控制显隐，不重复提供“从输出隐藏”按钮；结构化符号改为自定义后仍可切回跟随
             Element 样式。颜色字段同时提供颜色选择器和文本输入，以保留透明色等完整表达。</el-descriptions-item

@@ -6,12 +6,13 @@ import Point from 'ol/geom/Point.js';
 import Polygon from 'ol/geom/Polygon.js';
 import { describe, expect, it, vi } from 'vitest';
 import { GeometryCodec, projectRenderGeometry } from '../src/adapters/openlayers/GeometryCodec.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
 import { basicShapeDefinitions } from '../src/builtins/shapes/basic.js';
 import { plotShapeDefinitions } from '../src/builtins/shapes/plot/index.js';
 import { ShapeRegistry } from '../src/core/shape/ShapeRegistry.js';
 import { createRenderGeometryDetails } from '../src/core/shape/geometryDetails.js';
-import { shapeTypes, type RenderGeometryState, type ShapeState, type ShapeType } from '../src/core/shape/types.js';
+import { shapeTypes, type PresentationGeometryState, type RenderGeometryState, type ShapeState, type ShapeType } from '../src/core/shape/types.js';
 import { createElementGeometryDetails } from '../src/facade/resolveElementGeometryDetails.js';
 import { coversCapabilities } from './fixtures/capabilityCoverage.js';
 import { identityShapeProjection } from './helpers/shapeProjection.js';
@@ -162,7 +163,9 @@ const inputs: Record<ShapeType, ShapeState> = {
       [2, 3],
       [4, 0]
     ]
-  }
+  },
+  'rectangle-flag': { type: 'rectangle-flag', poleBase: [0, 0], size: [48, 80], referenceResolution: 1 },
+  'triangle-flag': { type: 'triangle-flag', poleBase: [0, 0], size: [-48, 80], referenceResolution: 1 }
 };
 
 function createCodec(): GeometryCodec {
@@ -170,28 +173,36 @@ function createCodec(): GeometryCodec {
 }
 
 const calloutStyle = { text: { text: 'Callout' } } as const;
+const flagStyle = { text: { text: 'Flag' }, flag: { sizeMode: 'map' as const } } as const;
+
+function presentationStyle(type: ShapeType) {
+  if (type === 'callout') return calloutStyle;
+  if (type === 'rectangle-flag' || type === 'triangle-flag') return flagStyle;
+  return undefined;
+}
 
 describe('GeometryCodec', () => {
   coversCapabilities('element-point', 'element-polyline', 'element-polygon', 'element-circle');
 
-  it('projects every registered shape into the exact four render classes', () => {
+  it('projects every registered shape into the supported OpenLayers render classes', () => {
     const codec = createCodec();
-    const counts = { Point: 0, LineString: 0, Polygon: 0, Circle: 0 };
+    const counts = { Point: 0, LineString: 0, Polygon: 0, Circle: 0, GeometryCollection: 0 };
 
     for (const type of shapeTypes) {
       const feature = new Feature<Geometry>();
-      codec.project(feature, inputs[type], type === 'callout' ? calloutStyle : undefined);
+      codec.project(feature, inputs[type], presentationStyle(type));
       const geometry = feature.getGeometry();
-      codec.project(feature, inputs[type], type === 'callout' ? calloutStyle : undefined);
+      codec.project(feature, inputs[type], presentationStyle(type));
       expect(feature.getGeometry(), `${type} replaced a compatible geometry`).toBe(geometry);
       if (geometry instanceof Point) counts.Point += 1;
       else if (geometry instanceof LineString) counts.LineString += 1;
       else if (geometry instanceof Polygon) counts.Polygon += 1;
       else if (geometry instanceof Circle) counts.Circle += 1;
+      else if (geometry instanceof PresentedGeometryCollection) counts.GeometryCollection += 1;
       else throw new Error(`Unexpected render geometry for ${type}`);
     }
 
-    expect(counts).toEqual({ Point: 1, LineString: 3, Polygon: 16, Circle: 1 });
+    expect(counts).toEqual({ Point: 1, LineString: 3, Polygon: 16, Circle: 1, GeometryCollection: 2 });
   });
 
   it('derives complete frozen geometry details for every registered shape', () => {
@@ -232,7 +243,14 @@ describe('GeometryCodec', () => {
         expect(Object.isFrozen(details.radius), type).toBe(true);
       }
       if (state.type !== 'circle') {
-        const sourceControlPoints = state.type === 'callout' ? [state.anchor, state.center] : state.controlPoints;
+        const sourceControlPoints =
+          state.type === 'callout'
+            ? [state.anchor, state.center]
+            : state.type === 'rectangle-flag' || state.type === 'triangle-flag'
+              ? rendered.type === 'polyline'
+                ? rendered.coordinates
+                : []
+              : state.controlPoints;
         expect(details.controlPoints).toEqual(sourceControlPoints);
         expect(details.controlPoints).not.toBe(sourceControlPoints);
         expect(Object.isFrozen(details.controlPoints), type).toBe(true);
@@ -423,5 +441,129 @@ describe('GeometryCodec', () => {
 
     const details = createRenderGeometryDetails(rendered);
     expect(details.renderGeometry).not.toHaveProperty('label');
+  });
+
+  it('projects a labeled geometry collection with stable parent and child identities across world-aware updates', () => {
+    const first: PresentationGeometryState = {
+      type: 'geometry-collection',
+      children: [
+        {
+          type: 'polygon',
+          coordinates: [
+            [
+              [0, 10],
+              [12, 10],
+              [12, 4],
+              [0, 4],
+              [0, 10]
+            ]
+          ]
+        },
+        {
+          type: 'polyline',
+          coordinates: [
+            [0, 0],
+            [0, 10]
+          ]
+        }
+      ],
+      label: { coordinate: [6, 7], text: '旗帜', visualScale: 2 }
+    };
+    const feature = new Feature<Geometry>();
+
+    const collection = projectRenderGeometry(feature, first, 360);
+    expect(collection).toBeInstanceOf(PresentedGeometryCollection);
+    const presented = collection as PresentedGeometryCollection;
+    const children = presented.getPresentationChildren();
+    expect(children[0]).toBeInstanceOf(Polygon);
+    expect(children[1]).toBeInstanceOf(LineString);
+    expect((children[0] as Polygon).getCoordinates()[0]?.[0]).toEqual([360, 10]);
+    expect((children[1] as LineString).getCoordinates()).toEqual([
+      [360, 0],
+      [360, 10]
+    ]);
+    expect(presented.getPresentationLabel()).toEqual({ coordinate: [366, 7], text: '旗帜', visualScale: 2 });
+
+    const updated: PresentationGeometryState = {
+      type: 'geometry-collection',
+      children: [
+        {
+          type: 'polygon',
+          coordinates: [
+            [
+              [2, 12],
+              [16, 12],
+              [16, 5],
+              [2, 5],
+              [2, 12]
+            ]
+          ]
+        },
+        {
+          type: 'polyline',
+          coordinates: [
+            [2, 1],
+            [2, 12]
+          ]
+        }
+      ],
+      label: { coordinate: [9, 8], text: '更新' }
+    };
+    expect(projectRenderGeometry(feature, updated, -360)).toBe(presented);
+    expect(presented.getPresentationChildren()[0]).toBe(children[0]);
+    expect(presented.getPresentationChildren()[1]).toBe(children[1]);
+    expect((children[0] as Polygon).getCoordinates()[0]?.[0]).toEqual([-358, 12]);
+    expect((children[1] as LineString).getCoordinates()).toEqual([
+      [-358, 1],
+      [-358, 12]
+    ]);
+    expect(presented.getPresentationLabel()).toEqual({ coordinate: [-351, 8], text: '更新' });
+
+    const externalFace = new Polygon([
+      [
+        [900, 900],
+        [910, 900],
+        [900, 910],
+        [900, 900]
+      ]
+    ]);
+    const externalPole = new LineString([
+      [900, 900],
+      [900, 910]
+    ]);
+    presented.setGeometriesArray([externalFace, externalPole]);
+    const replacementChildren = presented.getPresentationChildren();
+    expect(replacementChildren).toEqual([externalFace, externalPole]);
+    const exposed = presented.getGeometriesArray();
+    exposed.reverse();
+    expect(presented.getPresentationChildren()).toEqual([externalFace, externalPole]);
+
+    expect(projectRenderGeometry(feature, updated, -360)).toBe(presented);
+    expect(presented.getPresentationChildren()[0]).toBe(externalFace);
+    expect(presented.getPresentationChildren()[1]).toBe(externalPole);
+    expect(externalFace.getCoordinates()[0]?.[0]).toEqual([-358, 12]);
+    expect(externalPole.getCoordinates()).toEqual([
+      [-358, 1],
+      [-358, 12]
+    ]);
+
+    presented.setGeometries([externalFace, externalPole]);
+    const clonedReplacementChildren = presented.getPresentationChildren();
+    expect(clonedReplacementChildren[0]).not.toBe(externalFace);
+    expect(clonedReplacementChildren[1]).not.toBe(externalPole);
+    expect(projectRenderGeometry(feature, updated, -360)).toBe(presented);
+    expect(presented.getPresentationChildren()[0]).toBe(clonedReplacementChildren[0]);
+    expect(presented.getPresentationChildren()[1]).toBe(clonedReplacementChildren[1]);
+
+    const clone = presented.clone();
+    expect(clone).not.toBe(presented);
+    expect(clone.getPresentationChildren()[0]).not.toBe(children[0]);
+    clone.translate(20, -3);
+    expect(clone.getPresentationLabel()).toEqual({ coordinate: [-331, 5], text: '更新' });
+    expect((clone.getPresentationChildren()[1] as LineString).getCoordinates()).toEqual([
+      [-338, -2],
+      [-338, 9]
+    ]);
+    expect(presented.getPresentationLabel()).toEqual({ coordinate: [-351, 8], text: '更新' });
   });
 });

@@ -43,6 +43,8 @@ const geometry: Record<ShapeType, ShapeState> = {
     ]
   },
   callout: { type: 'callout', anchor: [0, 0], center: [4, 3], size: [160, 56], referenceResolution: 1 },
+  'rectangle-flag': { type: 'rectangle-flag', poleBase: [0, 0], size: [120, 160], referenceResolution: 1 },
+  'triangle-flag': { type: 'triangle-flag', poleBase: [0, 0], size: [-120, 160], referenceResolution: 1 },
   'attack-arrow': {
     type: 'attack-arrow',
     controlPoints: [
@@ -188,7 +190,7 @@ describe('mixed vector layer', () => {
           id: `shape-${type}`,
           type,
           geometry: geometry[type],
-          style: type === 'callout' ? { text: { text: 'Callout' } } : {},
+          style: type === 'callout' || type === 'rectangle-flag' || type === 'triangle-flag' ? { text: { text: type } } : {},
           data: { index, label: type },
           module: index % 2 === 0 ? 'even' : 'odd',
           layerId: 'default',
@@ -199,15 +201,15 @@ describe('mixed vector layer', () => {
 
     expect(adapter.requireVectorSource('default').getFeatures()).toHaveLength(shapeTypes.length);
     expect(shapeTypes.map((type) => binding.requireFeature(`shape-${type}`).getId())).toEqual(shapeTypes.map((type) => `shape-${type}`));
-    expect(store.query({ module: 'even' })).toHaveLength(11);
+    expect(store.query({ module: 'even' })).toHaveLength(12);
     const updated = store.update({ module: 'even' }, { visible: false });
-    expect(updated.changes).toHaveLength(11);
-    expect(adapter.requireVectorSource('default').getFeatures()).toHaveLength(10);
+    expect(updated.changes).toHaveLength(12);
+    expect(adapter.requireVectorSource('default').getFeatures()).toHaveLength(11);
     expect(store.get<{ index: number; label: string }>('shape-point')?.data).toEqual({ index: 0, label: 'point' });
 
     const removed = store.remove({ module: 'odd' });
-    expect(removed.changes).toHaveLength(10);
-    expect(store.query()).toHaveLength(11);
+    expect(removed.changes).toHaveLength(11);
+    expect(store.query()).toHaveLength(12);
     expect(adapter.requireVectorSource('default').getFeatures()).toEqual([]);
   });
 });

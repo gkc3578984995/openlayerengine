@@ -1,12 +1,21 @@
 import type { Coordinate } from '../../../core/common/types.js';
 import { calculateRenderGeometryExtent, type RenderGeometryExtent } from '../../../core/shape/geometryDetails.js';
-import type { RenderGeometryState } from '../../../core/shape/types.js';
+import type { PresentationGeometryState, RenderGeometryState } from '../../../core/shape/types.js';
 
 /** Transform 预览几何的二维外接范围。 */
 export type TransformExtent = RenderGeometryExtent;
 
 /** 计算渲染几何的外接范围。 */
-export function renderExtent(geometry: RenderGeometryState): TransformExtent {
+export function renderExtent(geometry: PresentationGeometryState): TransformExtent {
+  if (geometry.type === 'geometry-collection') {
+    const extents = geometry.children.map(calculateRenderGeometryExtent);
+    return Object.freeze([
+      Math.min(...extents.map((extent) => extent[0])),
+      Math.min(...extents.map((extent) => extent[1])),
+      Math.max(...extents.map((extent) => extent[2])),
+      Math.max(...extents.map((extent) => extent[3]))
+    ]);
+  }
   return calculateRenderGeometryExtent(geometry);
 }
 
@@ -16,7 +25,22 @@ export function extentCenter(extent: TransformExtent): Coordinate {
 }
 
 /** 平移完整渲染几何。 */
-export function translateRenderGeometry(geometry: RenderGeometryState, x: number, y: number): RenderGeometryState {
+export function translateRenderGeometry(geometry: PresentationGeometryState, x: number, y: number): PresentationGeometryState {
+  if (geometry.type === 'geometry-collection') {
+    return Object.freeze({
+      type: geometry.type,
+      children: Object.freeze(geometry.children.map((child) => translateRenderGeometry(child, x, y) as RenderGeometryState)),
+      ...(geometry.label === undefined
+        ? {}
+        : {
+            label: Object.freeze({
+              coordinate: translate(geometry.label.coordinate, x, y),
+              text: geometry.label.text,
+              ...(geometry.label.visualScale === undefined ? {} : { visualScale: geometry.label.visualScale })
+            })
+          })
+    });
+  }
   if (geometry.type === 'point') return Object.freeze({ type: 'point', coordinates: translate(geometry.coordinates, x, y) });
   if (geometry.type === 'circle') return Object.freeze({ type: 'circle', center: translate(geometry.center, x, y), radius: geometry.radius });
   if (geometry.type === 'polyline') {

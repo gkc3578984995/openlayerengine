@@ -11,6 +11,7 @@ const FIRST_ID = 'docs-transform-a';
 const SECOND_ID = 'docs-transform-b';
 const MODULE = 'docs-transform';
 const DEFAULT_TARGET: InteractionTargetId = 'callout';
+const isFlagTarget = (id: InteractionTargetId | undefined) => id === 'rectangle-flag' || id === 'triangle-flag';
 const ICON_SOURCE =
   'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="48" height="56" viewBox="0 0 48 56"%3E%3Cpath fill="%237c3aed" stroke="white" stroke-width="3" d="M24 2C12.4 2 3 11.4 3 23c0 15.8 21 31 21 31s21-15.2 21-31C45 11.4 35.6 2 24 2Z"/%3E%3Ccircle cx="24" cy="23" r="8" fill="white"/%3E%3C/svg%3E';
 
@@ -200,6 +201,20 @@ const styleFor = (id: InteractionTargetId, role: 'primary' | 'secondary'): Style
         maxWidth: 220,
         padding: [12, 16, 12, 16],
         fontSize: 16,
+        fontWeight: 'bold',
+        fill: { type: 'solid', color }
+      }
+    };
+  }
+  if (isFlagTarget(id)) {
+    return {
+      flag: { sizeMode: 'map' },
+      strokes: [{ color, width: 3, lineJoin: 'round' }],
+      fill: { type: 'solid', color: role === 'primary' ? 'rgba(245, 243, 255, 0.96)' : 'rgba(236, 253, 245, 0.96)' },
+      text: {
+        text: `${role === 'primary' ? 'A' : 'B'} · Transform 只整体平移；切 Edit 调整 p0 / p1`,
+        padding: [8, 12, 8, 12],
+        fontSize: 15,
         fontWeight: 'bold',
         fill: { type: 'solid', color }
       }
@@ -625,7 +640,9 @@ onBeforeUnmount(() => {
         {{
           activeSelectedTarget?.type === 'callout'
             ? 'Callout 外包框只允许整体平移；可切换到 10 点 Edit，center 只移动框体'
-            : `${activeOptionPreset.id} · 选择 A 或 B；拖拽图形、外框手柄，或切换到 Edit 控制点`
+            : isFlagTarget(activeSelectedTarget?.id)
+              ? 'Flag 外包框只允许整体平移；切 Edit 后 p0 固定原 p1 重算，p1 固定 p0 调尺寸'
+              : `${activeOptionPreset.id} · 选择 A 或 B；拖拽图形、外框手柄，或切换到 Edit 控制点`
         }}
       </div>
     </div>

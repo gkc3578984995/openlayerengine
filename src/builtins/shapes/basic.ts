@@ -19,6 +19,7 @@ import {
   requireSeparated
 } from './definition.js';
 import { calloutDefinition } from './callout.js';
+import { flagDefinitions } from './flag.js';
 import { builtinShapeLegendProfile } from './legend.js';
 
 const pointDefinition = createControlPointDefinition({
@@ -304,5 +305,6 @@ export const basicShapeDefinitions = Object.freeze([
   polygonDefinition,
   circleDefinition,
   ellipseDefinition,
-  calloutDefinition
+  calloutDefinition,
+  ...flagDefinitions
 ] as const satisfies readonly ShapeDefinition[]);

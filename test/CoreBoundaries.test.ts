@@ -197,7 +197,7 @@ describe('pure Core boundaries', () => {
     expect(reporterResult).toBeUndefined();
   });
 
-  it('freezes the complete 21-shape contract and pure render geometry values', () => {
+  it('freezes the complete 23-shape contract and pure render geometry values', () => {
     expect(shapeTypes).toEqual([
       'point',
       'polyline',
@@ -219,7 +219,9 @@ describe('pure Core boundaries', () => {
       'sector',
       'lune-polygon',
       'lune-polyline',
-      'curve-polyline'
+      'curve-polyline',
+      'rectangle-flag',
+      'triangle-flag'
     ]);
     expect(Object.isFrozen(shapeTypes)).toBe(true);
 

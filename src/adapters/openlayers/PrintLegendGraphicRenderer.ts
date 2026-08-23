@@ -11,7 +11,7 @@ import { InvalidArgumentError, ObjectDisposedError, PrintError } from '../../cor
 import { createCorsTaintedCanvasError, sanitizePrintSourceId, type PrintResourceDescriptor } from '../../core/print/PrintResourceSource.js';
 import type { PrintLegendItem, PrintLegendResult, PrintLegendSymbolSpec, PrintStructuredLegendSymbol } from '../../core/print/types.js';
 import type { ShapeRegistry } from '../../core/shape/ShapeRegistry.js';
-import type { RenderGeometryState } from '../../core/shape/types.js';
+import type { PresentationGeometryState, RenderGeometryState } from '../../core/shape/types.js';
 import type { IconSymbolSpec } from '../../core/style/types.js';
 import { projectRenderGeometry } from './GeometryCodec.js';
 import { createFramePresentationContext } from './ShapePresentationAdapter.js';
@@ -677,13 +677,17 @@ function drawStructuredLegendFeature(
   }
 }
 
-function renderGeometryCenter(rendered: RenderGeometryState): Coordinate {
+function renderGeometryCenter(rendered: PresentationGeometryState): Coordinate {
   if (rendered.type === 'point') return [...rendered.coordinates] as Coordinate;
   const extent = renderExtent(rendered);
   return [(extent[0] + extent[2]) / 2, (extent[1] + extent[3]) / 2];
 }
 
-function fitRenderGeometry(rendered: RenderGeometryState, staging: readonly [number, number], sample: readonly [number, number]): RenderGeometryState {
+function fitRenderGeometry(
+  rendered: PresentationGeometryState,
+  staging: readonly [number, number],
+  sample: readonly [number, number]
+): PresentationGeometryState {
   const center: Coordinate = [staging[0] / 2, staging[1] / 2];
   if (rendered.type === 'point') return { type: 'point', coordinates: center };
   const extent = renderExtent(rendered);
@@ -694,6 +698,26 @@ function fitRenderGeometry(rendered: RenderGeometryState, staging: readonly [num
   const scale = Number.isFinite(Math.min(scaleX, scaleY)) ? Math.min(scaleX, scaleY) : 1;
   const sourceCenter: Coordinate = [(extent[0] + extent[2]) / 2, (extent[1] + extent[3]) / 2];
   const coordinate = (value: Coordinate): Coordinate => [center[0] + (value[0] - sourceCenter[0]) * scale, center[1] - (value[1] - sourceCenter[1]) * scale];
+  if (rendered.type === 'geometry-collection') {
+    return {
+      type: 'geometry-collection',
+      children: rendered.children.map((child) => transformRenderGeometry(child, coordinate, scale)),
+      ...(rendered.label === undefined
+        ? {}
+        : {
+            label: {
+              ...rendered.label,
+              coordinate: coordinate(rendered.label.coordinate),
+              visualScale: (rendered.label.visualScale ?? 1) * scale
+            }
+          })
+    };
+  }
+  return transformRenderGeometry(rendered, coordinate, scale);
+}
+
+function transformRenderGeometry(rendered: RenderGeometryState, coordinate: (value: Coordinate) => Coordinate, scale: number): RenderGeometryState {
+  if (rendered.type === 'point') return { type: 'point', coordinates: coordinate(rendered.coordinates) };
   if (rendered.type === 'polyline') return { type: 'polyline', coordinates: rendered.coordinates.map(coordinate) };
   if (rendered.type === 'polygon') {
     return {
@@ -713,13 +737,25 @@ function fitRenderGeometry(rendered: RenderGeometryState, staging: readonly [num
   return { type: 'circle', center: coordinate(rendered.center), radius: rendered.radius * scale };
 }
 
-function renderExtent(rendered: Exclude<RenderGeometryState, { readonly type: 'point' }>): readonly [number, number, number, number] {
+function renderExtent(rendered: PresentationGeometryState): readonly [number, number, number, number] {
+  if (rendered.type === 'point') {
+    return [rendered.coordinates[0], rendered.coordinates[1], rendered.coordinates[0], rendered.coordinates[1]];
+  }
   if (rendered.type === 'circle') {
     return [
       rendered.center[0] - rendered.radius,
       rendered.center[1] - rendered.radius,
       rendered.center[0] + rendered.radius,
       rendered.center[1] + rendered.radius
+    ];
+  }
+  if (rendered.type === 'geometry-collection') {
+    const extents = rendered.children.map(renderExtent);
+    return [
+      Math.min(...extents.map((extent) => extent[0])),
+      Math.min(...extents.map((extent) => extent[1])),
+      Math.max(...extents.map((extent) => extent[2])),
+      Math.max(...extents.map((extent) => extent[3]))
     ];
   }
   const coordinates = rendered.type === 'polyline' ? rendered.coordinates : rendered.coordinates.flat();

@@ -56,6 +56,7 @@ export const transformScenario: ScenarioDefinition = {
   summary: '覆盖 TransformOptions、三种平移模式、选择过滤、事务历史、复制替换删除、自定义 Toolbar 及全部 TransformEventMap。',
   steps: [
     '点击“select(element, options)”直接选中橙色矩形，拖动主体与各手柄验证平移、缩放、拉伸、旋转和顶点编辑。',
+    '分别选择矩形旗和负宽三角旗，确认即使完整选项开启也只允许整体平移；切到 Edit 后只有 p0 / p1，p0 固定原 p1 重算，p1 固定 p0 调尺寸。',
     '切换 translate 的 none/center/feature，并组合 scale、stretch、rotate、translateBBox、noFlip、keepRectangle 后重新启动。',
     '点击“复制选中元素 copy(options)”执行确定性确认路径，核对新元素以及 copyPreviewConfirm 事件自动检查；再执行 undo()、redo()、replaceSelected()、remove()。',
     '分别选择默认和自定义 toolbar，执行 setActive()、updateItem()、updateOptions()、show()、hide()、destroy()；点击工具栏“复制”进入预览后右键取消，确认 copyPreviewCancel 事件。',
@@ -107,6 +108,42 @@ export const transformScenario: ScenarioDefinition = {
         strokes: [{ color: '#2563eb', width: 3 }],
         fill: { type: 'solid', color: 'rgba(37, 99, 235, 0.24)' },
         text: { text: '替换元素', fontSize: 14, fill: { type: 'solid', color: '#1e3a8a' } }
+      }
+    });
+    const rectangleFlag = earth.elements.add({
+      id: 'transform-rectangle-flag',
+      layerId,
+      module: 'transform-demo',
+      data: { name: '矩形旗', enabled: true },
+      geometry: { type: 'rectangle-flag', poleBase: [-2_000_000, 1_700_000], size: [180, 150] },
+      style: {
+        flag: { sizeMode: 'map' },
+        strokes: [{ color: '#dc2626', width: 3 }],
+        fill: { type: 'solid', color: 'rgba(254, 226, 226, 0.94)' },
+        text: {
+          text: '矩形旗：Transform 只整体平移；Edit 使用 p0 / p1',
+          padding: [7, 10, 7, 10],
+          fontSize: 14,
+          fill: { type: 'solid', color: '#7f1d1d' }
+        }
+      }
+    });
+    const triangleFlag = earth.elements.add({
+      id: 'transform-triangle-flag',
+      layerId,
+      module: 'transform-demo',
+      data: { name: '负宽三角旗', enabled: true },
+      geometry: { type: 'triangle-flag', poleBase: [2_300_000, 1_700_000], size: [-180, 150] },
+      style: {
+        flag: { sizeMode: 'screen' },
+        strokes: [{ color: '#059669', width: 3 }],
+        fill: { type: 'solid', color: 'rgba(209, 250, 229, 0.94)' },
+        text: {
+          text: '负宽三角旗向左；完整选项仍不能旋转或缩放',
+          padding: [7, 10, 7, 10],
+          fontSize: 14,
+          fill: { type: 'solid', color: '#064e3b' }
+        }
       }
     });
 
@@ -164,6 +201,8 @@ export const transformScenario: ScenarioDefinition = {
       context.status('连续 Transform 事件计数', continuousEventCounts);
       context.status('主元素几何', earth.elements.get(primary.id)?.state.geometry ?? '已移除');
       context.status('替换元素几何', earth.elements.get(replacement.id)?.state.geometry ?? '已移除');
+      context.status('矩形旗几何', earth.elements.get(rectangleFlag.id)?.state.geometry ?? '已移除');
+      context.status('三角旗几何', earth.elements.get(triangleFlag.id)?.state.geometry ?? '已移除');
       context.render(earth);
     };
 
@@ -303,6 +342,14 @@ export const transformScenario: ScenarioDefinition = {
     });
     context.button(sessionActions, '选择替换元素 select()', () => {
       session?.select(requireElement(earth.elements.get(replacement.id), replacement.id));
+      refresh();
+    });
+    context.button(sessionActions, '选择矩形旗 select()', () => {
+      session?.select(requireElement(earth.elements.get(rectangleFlag.id), rectangleFlag.id));
+      refresh();
+    });
+    context.button(sessionActions, '选择三角旗 select()', () => {
+      session?.select(requireElement(earth.elements.get(triangleFlag.id), triangleFlag.id));
       refresh();
     });
     context.button(sessionActions, '进入变换模式 setMode("transform")', () => {

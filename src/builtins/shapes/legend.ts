@@ -46,6 +46,14 @@ const definitions = {
     label: '文本标注框',
     state: { type: 'callout', anchor: [-32, -20], center: [0, 0], size: [48, 24], referenceResolution: 1 }
   },
+  'rectangle-flag': {
+    label: '矩形旗',
+    state: { type: 'rectangle-flag', poleBase: [0, 0], size: [48, 64], referenceResolution: 1 }
+  },
+  'triangle-flag': {
+    label: '三角旗',
+    state: { type: 'triangle-flag', poleBase: [0, 0], size: [48, 64], referenceResolution: 1 }
+  },
   'attack-arrow': {
     label: '进攻箭头',
     state: {

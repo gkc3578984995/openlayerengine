@@ -20,7 +20,14 @@ import { defaultErrorReporter, type ErrorReporter } from '../../core/ports/Error
 import type { ShapeProjectionPort } from '../../core/ports/ShapeProjectionPort.js';
 import type { ShapePresentationPort } from '../../core/ports/ShapePresentationPort.js';
 import type { TooltipPort, TooltipViewHandle } from '../../core/ports/TooltipPort.js';
-import type { ControlPointHandle, ControlPointTopology, RenderGeometryState, ShapeDefinition, ShapeEditTopology, ShapeState } from '../../core/shape/types.js';
+import type {
+  ControlPointHandle,
+  ControlPointTopology,
+  PresentationGeometryState,
+  ShapeDefinition,
+  ShapeEditTopology,
+  ShapeState
+} from '../../core/shape/types.js';
 import { trustedShapeControlPointAt } from '../../core/shape/trustedRender.js';
 import type { ElementChangeSet, ElementGeneration, ElementRevision } from '../../core/transaction/types.js';
 import type { InteractionCoordinator } from '../events/InteractionCoordinator.js';
@@ -501,7 +508,7 @@ export class EditSession<T = unknown> implements InternalEditSession<T>, Exclusi
   /** 根据拖拽坐标更新 Session 工作态，不创建 Store 事务。 */
   #move(anchor: EditControlAnchor, input: Coordinate, end: boolean): void {
     if (this.#dragOrigin === undefined || this.#dragIndex !== anchor.index) throw new InvalidArgumentError('Edit move sequence is not active');
-    const state = this.#requireWorkingState();
+    const state = this.#definition.presentation?.edit === undefined ? this.#requireWorkingState() : this.#shapeProjection.toViewState(this.#dragOrigin);
     const coordinate = this.#placeCoordinate(input, anchor.index);
     const referenceState = this.#requireWorkingElementState();
     const moved = this.#shapePresentation.moveEdit(this.#definition, state, this.#style(), anchor.index, coordinate);
@@ -908,13 +915,20 @@ function freezeShapeState(state: ShapeState): ShapeState {
   if ('controlPoints' in state) {
     for (const coordinate of state.controlPoints) Object.freeze(coordinate);
     Object.freeze(state.controlPoints);
-  } else {
+  } else if (state.type === 'circle') {
     Object.freeze(state.center);
+  } else if (state.type === 'callout') {
+    Object.freeze(state.anchor);
+    Object.freeze(state.center);
+    Object.freeze(state.size);
+  } else {
+    Object.freeze(state.poleBase);
+    Object.freeze(state.size);
   }
   return Object.freeze(state);
 }
 
-function freezeRenderGeometry(geometry: RenderGeometryState): RenderGeometryState {
+function freezeRenderGeometry(geometry: PresentationGeometryState): PresentationGeometryState {
   if (Object.isFrozen(geometry)) return geometry;
   if (geometry.type === 'point') {
     Object.freeze(geometry.coordinates);
@@ -927,8 +941,19 @@ function freezeRenderGeometry(geometry: RenderGeometryState): RenderGeometryStat
       Object.freeze(ring);
     }
     Object.freeze(geometry.coordinates);
-  } else {
+    if (geometry.label !== undefined) {
+      Object.freeze(geometry.label.coordinate);
+      Object.freeze(geometry.label);
+    }
+  } else if (geometry.type === 'circle') {
     Object.freeze(geometry.center);
+  } else {
+    for (const child of geometry.children) freezeRenderGeometry(child);
+    Object.freeze(geometry.children);
+    if (geometry.label !== undefined) {
+      Object.freeze(geometry.label.coordinate);
+      Object.freeze(geometry.label);
+    }
   }
   return Object.freeze(geometry);
 }

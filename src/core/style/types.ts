@@ -130,7 +130,7 @@ export interface TextSpec {
   backgroundStroke?: StrokeSpec;
   /** 按 `[上, 右, 下, 左]` 设置像素距离。 */
   padding?: number[];
-  /** Callout 初次自动排版允许的最大文本内容宽度，单位为 CSS 像素。 */
+  /** Callout 自动排版或旗帜安全区域允许的最大文本内容宽度，单位为 CSS 像素。 */
   maxWidth?: number;
   /** 正值让文字向右移动，单位为像素。 */
   offsetX?: number;
@@ -384,6 +384,15 @@ export interface CalloutStyleSpec {
   sizeMode?: CalloutSizeMode;
 }
 
+/** 旗帜尺寸相对地图或屏幕的缩放模式。 */
+export type FlagSizeMode = 'map' | 'screen';
+
+/** 矩形旗与三角旗共用的呈现策略。 */
+export interface FlagStyleSpec {
+  /** 省略时跟随地图缩放；`screen` 保持固定 CSS 像素尺寸。 */
+  sizeMode?: FlagSizeMode;
+}
+
 /** 可序列化、可复制的结构化样式。 */
 export interface StyleSpec {
   /** Point 使用的圆形或图片样式。 */
@@ -400,6 +409,8 @@ export interface StyleSpec {
   linework?: LineworkSpec;
   /** Callout 框体的专属呈现策略。 */
   callout?: CalloutStyleSpec;
+  /** 旗面与旗杆的专属呈现策略。 */
+  flag?: FlagStyleSpec;
   /** 控制同一图层中样式的绘制顺序。 */
   zIndex?: number;
 }
@@ -596,6 +607,8 @@ export type StylePatch = {
   linework?: LineworkSpec | undefined;
   /** 逐项更新或删除 Callout 呈现策略。 */
   callout?: { [K in keyof CalloutStyleSpec]?: CalloutStyleSpec[K] | undefined } | undefined;
+  /** 逐项更新或删除旗帜呈现策略。 */
+  flag?: { [K in keyof FlagStyleSpec]?: FlagStyleSpec[K] | undefined } | undefined;
   /** 更新或删除样式的绘制层级。 */
   zIndex?: number | undefined;
 };

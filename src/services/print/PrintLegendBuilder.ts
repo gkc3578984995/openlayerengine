@@ -14,7 +14,7 @@ import type {
 } from '../../core/print/types.js';
 import type { PrintGeometryHitPort } from '../../core/ports/PrintGeometryHitPort.js';
 import type { ShapeRegistry } from '../../core/shape/ShapeRegistry.js';
-import { shapePathContours } from '../../core/shape/types.js';
+import { shapePathContours, type ShapeType } from '../../core/shape/types.js';
 import {
   isNativeStyleRef,
   type IconSymbolSpec,
@@ -119,7 +119,7 @@ export class PrintLegendBuilder {
     const legendStyles = new Map<string, Readonly<StyleSpec>>();
     const candidates = spatialCandidates
       .filter((element) => {
-        if (!element.visible || !visibleLayerIds.has(element.layerId) || element.type === 'callout') return false;
+        if (!element.visible || !visibleLayerIds.has(element.layerId) || isTextAnnotationShape(element.type)) return false;
         if (!isNativeStyleRef(element.style)) {
           const legendStyle = createLegendStyleSnapshot(element.style);
           if (!isElementStylePotentiallyVisible(element.type, legendStyle)) return false;
@@ -240,6 +240,10 @@ export class PrintLegendBuilder {
     }
     return Object.freeze(sources);
   }
+}
+
+function isTextAnnotationShape(type: ShapeType): boolean {
+  return type === 'callout' || type === 'rectangle-flag' || type === 'triangle-flag';
 }
 
 function createSourceBuckets(

@@ -24,6 +24,8 @@ const autoFinishCounts: Readonly<Partial<Record<ShapeType, number>>> = Object.fr
   point: 1,
   circle: 2,
   callout: 2,
+  'rectangle-flag': 2,
+  'triangle-flag': 2,
   ellipse: 2,
   'fine-arrow': 2,
   'tailed-squad-combat-arrow': 2,
@@ -37,11 +39,12 @@ const autoFinishCounts: Readonly<Partial<Record<ShapeType, number>>> = Object.fr
   'lune-polygon': 3,
   'lune-polyline': 3
 });
-const basicTypes = new Set<ShapeType>(['point', 'polyline', 'polygon', 'callout']);
+const basicTypes = new Set<ShapeType>(['point', 'polyline', 'polygon', 'callout', 'rectangle-flag', 'triangle-flag']);
 const parameterTypes = new Set<ShapeType>(['circle', 'ellipse']);
 
 const completionText = (type: ShapeType) => {
   if (type === 'callout') return '第 1 次单击定位 anchor，第 2 次单击文本框 center 后自动完成';
+  if (type === 'rectangle-flag' || type === 'triangle-flag') return '第 1 次单击定位杆底 p0，第 2 次单击确定有符号宽度与杆高 p1 后自动完成';
   if (type === 'double-arrow') return '第 4 次单击后自动补齐规范状态的第 5 个控制点并完成';
   const count = autoFinishCounts[type];
   return count === undefined ? '达到最少控制点后，右击地图或点击“完成”提交' : `接受 ${count} 个控制点后自动完成`;
@@ -115,6 +118,19 @@ const styleFor = (type: ShapeType): StyleSpec => {
         maxWidth: 220,
         padding: [12, 16, 12, 16],
         fontSize: 17,
+        fill: { type: 'solid', color: '#9a3412' }
+      }
+    };
+  }
+  if (type === 'rectangle-flag' || type === 'triangle-flag') {
+    return {
+      flag: { sizeMode: 'map' },
+      strokes: [{ color: '#ea580c', width: 3, lineJoin: 'round' }],
+      fill: { type: 'solid', color: 'rgba(255, 247, 237, 0.96)' },
+      text: {
+        text: '第二点同时确定旗面有符号宽度与旗杆高度；过长文字会换行并省略',
+        padding: [8, 12, 8, 12],
+        fontSize: 15,
         fill: { type: 'solid', color: '#9a3412' }
       }
     };

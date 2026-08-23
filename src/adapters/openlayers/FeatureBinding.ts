@@ -12,9 +12,9 @@ import type { ShapePresentationFrame, ShapePresentationPort } from '../../core/p
 import type { ElementChange, ElementChangeSet } from '../../core/transaction/types.js';
 import type { ShapeInput } from '../../core/shape/types.js';
 import { isNativeStyleRef, type ElementStyleState, type StyleSpec } from '../../core/style/types.js';
-import { projectRenderGeometry, type GeometryCodec, type RenderGeometryKind } from './GeometryCodec.js';
+import { copyOpenLayersGeometry, projectRenderGeometry, type GeometryCodec, type RenderGeometryKind } from './GeometryCodec.js';
 import type { LayerAdapter } from './LayerAdapter.js';
-import { PresentedPolygonGeometry } from './PresentedPolygonGeometry.js';
+import { presentationLabel, updatePresentationLabel } from './PresentedPolygonGeometry.js';
 import { createTransparentStyleProxy, type StyleCompiler } from './style/StyleCompiler.js';
 
 type BoundSource = VectorSource<Feature<Geometry>>;
@@ -171,7 +171,7 @@ export class FeatureBinding {
     const feature = new Feature<Geometry>();
     try {
       const geometry = this.#geometry.project(feature, state.geometry, state.style);
-      const label = geometry instanceof PresentedPolygonGeometry ? geometry.getPresentationLabel() : undefined;
+      const label = presentationLabel(geometry);
       if (label !== undefined && !isNativeStyleRef(state.style)) {
         void this.#styles.compilePresentationLabelParts(state.style, label.visualScale ?? 1);
       } else {
@@ -754,11 +754,7 @@ export class FeatureBinding {
 
   /** 把显式定位文字复制到伴随 Feature，并从规范框体 Geometry 移除重复文字。 */
   #projectPresentationLabel(binding: BindingRecord, geometry: Geometry, id: string): number | undefined {
-    if (!(geometry instanceof PresentedPolygonGeometry)) {
-      binding.hasPresentationLabel = false;
-      return undefined;
-    }
-    const label = geometry.getPresentationLabel();
+    const label = presentationLabel(geometry);
     if (label === undefined) {
       binding.hasPresentationLabel = false;
       return undefined;
@@ -766,13 +762,10 @@ export class FeatureBinding {
 
     const feature = this.#ensurePresentationLabelFeature(binding, id);
     const current = feature.getGeometry();
-    if (current instanceof PresentedPolygonGeometry) {
-      current.setCoordinates(geometry.getCoordinates());
-      current.setPresentationLabel(label);
-    } else {
+    if (current === undefined || !copyOpenLayersGeometry(current, geometry)) {
       feature.setGeometry(geometry.clone());
     }
-    geometry.setPresentationLabel(undefined);
+    updatePresentationLabel(geometry, undefined);
     binding.hasPresentationLabel = true;
     return label.visualScale ?? 1;
   }

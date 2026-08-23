@@ -31,7 +31,11 @@ export function createElementGeometryDetails(stateGeometry: ShapeState, renderGe
   if (rendered.renderGeometry.type === 'circle') throw new InvalidArgumentError('Circle render geometry must resolve from Circle state');
 
   const controlPoints =
-    stateGeometry.type === 'callout' ? cloneControlPoints([stateGeometry.anchor, stateGeometry.center]) : cloneControlPoints(stateGeometry.controlPoints);
+    stateGeometry.type === 'callout'
+      ? cloneControlPoints([stateGeometry.anchor, stateGeometry.center])
+      : stateGeometry.type === 'rectangle-flag' || stateGeometry.type === 'triangle-flag'
+        ? flagControlPoints(rendered.renderGeometry)
+        : cloneControlPoints(stateGeometry.controlPoints);
 
   return Object.freeze({
     renderGeometry: rendered.renderGeometry,
@@ -42,6 +46,13 @@ export function createElementGeometryDetails(stateGeometry: ShapeState, renderGe
     center: null,
     radius: null
   });
+}
+
+function flagControlPoints(geometry: Exclude<ElementRenderGeometry, { readonly type: 'circle' }>): readonly Coordinate[] {
+  if (geometry.type !== 'polyline' || geometry.coordinates.length !== 2) {
+    throw new InvalidArgumentError('Flag state must resolve to a two-point Polyline render geometry');
+  }
+  return cloneControlPoints(geometry.coordinates);
 }
 
 /** 将最终渲染坐标统一为坐标组，同时保留 Polygon ring 边界。 */

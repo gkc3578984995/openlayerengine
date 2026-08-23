@@ -41,12 +41,14 @@ import {
 import { EditInteractionAdapter } from '../src/adapters/openlayers/interactions/EditInteractionAdapter.js';
 import { LayerAdapter } from '../src/adapters/openlayers/LayerAdapter.js';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
 import { StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import { basicShapeDefinitions } from '../src/builtins/shapes/basic.js';
 import type { Coordinate } from '../src/core/common/types.js';
 import { ElementStore } from '../src/core/element/ElementStore.js';
 import type { ElementState } from '../src/core/element/types.js';
+import { InvalidArgumentError } from '../src/core/errors.js';
 import type { EditInteractionEvent, EditInteractionRenderState } from '../src/core/ports/EditInteractionPort.js';
 import { ShapeRegistry } from '../src/core/shape/ShapeRegistry.js';
 import type { ElementStyleState } from '../src/core/style/types.js';
@@ -603,6 +605,124 @@ describe('EditInteractionAdapter', () => {
 
     handle.destroy();
     expect(map.view.getListeners('change:center')?.length ?? 0).toBe(initialCenterListeners);
+  });
+
+  it('moves composite flag underlay and preview together with their collection label and child identities', () => {
+    const { adapter, map } = setup({ wrapX: true });
+    const handle = adapter.open(
+      {
+        elementId: 'editable',
+        controlPoints: [
+          [0, 0],
+          [48, -80]
+        ],
+        underlay: true
+      },
+      vi.fn()
+    );
+    handle.render({
+      geometry: {
+        type: 'geometry-collection',
+        children: [
+          {
+            type: 'polygon',
+            coordinates: [
+              [
+                [0, -80],
+                [48, -80],
+                [48, -40],
+                [0, -40],
+                [0, -80]
+              ]
+            ]
+          },
+          {
+            type: 'polyline',
+            coordinates: [
+              [0, 0],
+              [0, -80]
+            ]
+          }
+        ],
+        label: { coordinate: [24, -60], text: '旗帜', visualScale: 1.5 }
+      },
+      style,
+      anchors: [
+        { kind: 'control', index: 0, coordinate: [0, 0], role: 'pole-base', removable: false },
+        { kind: 'control', index: 1, coordinate: [48, -80], role: 'size', removable: false }
+      ]
+    });
+
+    const source = temporaryLayer(map).getSource();
+    if (source === null) throw new Error('Missing composite edit source');
+    const collections = source
+      .getFeatures()
+      .map((feature) => feature.getGeometry())
+      .filter((geometry): geometry is PresentedGeometryCollection => geometry instanceof PresentedGeometryCollection);
+    expect(collections).toHaveLength(2);
+    const childReferences = collections.map((collection) => collection.getPresentationChildren());
+
+    const offset = 50 * 360;
+    map.view.setCenter([offset, 0]);
+
+    const shiftedCollections = temporaryLayer(map)
+      .getSource()
+      ?.getFeatures()
+      .map((feature) => feature.getGeometry())
+      .filter((geometry): geometry is PresentedGeometryCollection => geometry instanceof PresentedGeometryCollection);
+    expect(shiftedCollections).toHaveLength(2);
+    for (const collection of shiftedCollections ?? []) {
+      expect(collection.getPresentationChildren()[0]).toBeInstanceOf(Polygon);
+      expect(collection.getPresentationChildren()[1]).toBeInstanceOf(LineString);
+      expect(collection.getPresentationLabel()).toEqual({ coordinate: [offset + 24, -60], text: '旗帜', visualScale: 1.5 });
+      expect(collection.getExtent()).toEqual([offset, -80, offset + 48, 0]);
+    }
+
+    const nextOffset = 51 * 360;
+    map.view.setCenter([nextOffset, 0]);
+    const reusedCollections = temporaryLayer(map)
+      .getSource()
+      ?.getFeatures()
+      .map((feature) => feature.getGeometry())
+      .filter((geometry): geometry is PresentedGeometryCollection => geometry instanceof PresentedGeometryCollection);
+    expect(reusedCollections).toEqual(collections);
+    for (const [index, collection] of (reusedCollections ?? []).entries()) {
+      expect(collection.getPresentationChildren()[0]).toBe(childReferences[index]?.[0]);
+      expect(collection.getPresentationChildren()[1]).toBe(childReferences[index]?.[1]);
+      expect(collection.getPresentationLabel()).toEqual({ coordinate: [nextOffset + 24, -60], text: '旗帜', visualScale: 1.5 });
+      expect(collection.getExtent()).toEqual([nextOffset, -80, nextOffset + 48, 0]);
+    }
+
+    handle.destroy();
+  });
+
+  it('rejects nested collections and malformed collection labels before publishing an edit preview', () => {
+    const { adapter, map } = setup();
+    const handle = adapter.open({ elementId: 'editable', controlPoints: [[0, 0]], underlay: false }, vi.fn());
+    const invalidGeometries: unknown[] = [
+      {
+        type: 'geometry-collection',
+        children: [{ type: 'geometry-collection', children: [{ type: 'point', coordinates: [0, 0] }] }]
+      },
+      {
+        type: 'geometry-collection',
+        children: [{ type: 'point', coordinates: [0, 0] }],
+        label: { coordinate: [0, 0], text: 42 }
+      },
+      {
+        type: 'geometry-collection',
+        children: [{ type: 'point', coordinates: [0, 0] }],
+        label: { coordinate: [0, 0], text: 'invalid scale', visualScale: 0 }
+      }
+    ];
+
+    for (const geometry of invalidGeometries) {
+      expect(() => handle.render({ geometry: geometry as never, style, anchors: [] })).toThrow(InvalidArgumentError);
+      expect(temporaryLayer(map).getSource()?.getFeatures()).toEqual([]);
+    }
+
+    expect(() => handle.render(renderState())).not.toThrow();
+    handle.destroy();
   });
 
   it('rehits the completed control in its display world while keeping emitted anchor coordinates canonical', () => {

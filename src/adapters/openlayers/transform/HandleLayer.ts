@@ -22,10 +22,11 @@ import { InvalidArgumentError, ObjectDisposedError } from '../../../core/errors.
 import type { LayerRenderPort, LayerRenderTargetHandle } from '../../../core/ports/LayerRenderPort.js';
 import type { EditControlAnchor, EditInteractionAnchor } from '../../../core/ports/EditInteractionPort.js';
 import type { TransformInteractionOptions, TransformInteractionTarget, TransformOperation } from '../../../core/ports/TransformInteractionPort.js';
-import type { RenderGeometryState } from '../../../core/shape/types.js';
+import type { PresentationGeometryState } from '../../../core/shape/types.js';
 import { isNativeStyleRef, type ElementStyleState } from '../../../core/style/types.js';
 import { styleVisualOutsetPx } from '../../../core/style/visualOutset.js';
 import type { ProjectionSuppressionLease, FeatureBinding } from '../FeatureBinding.js';
+import { createOpenLayersGeometry, projectRenderGeometry } from '../GeometryCodec.js';
 import { createPresentedPolygonGeometry, PresentedPolygonGeometry, updatePresentationLabel } from '../PresentedPolygonGeometry.js';
 import { markInternalTransientLayer } from '../internalLayerRole.js';
 import type { StyleCompiler } from '../style/StyleCompiler.js';
@@ -258,7 +259,7 @@ export class HandleLayer {
   }
 
   /** 创建复制操作使用的预览要素。 */
-  setCopyPreview(geometry: RenderGeometryState, style: TransformInteractionTarget['style']): void {
+  setCopyPreview(geometry: PresentationGeometryState, style: TransformInteractionTarget['style']): void {
     this.#assertActive();
     this.clearCopyPreview();
     const feature = new Feature<Geometry>(createGeometry(geometry));
@@ -1007,7 +1008,8 @@ function coordinateEqualsPresentation(presented: readonly number[], canonical: r
 }
 
 /** 将渲染几何状态转换为 OpenLayers Geometry。 */
-function createGeometry(state: RenderGeometryState, worldOffset = 0): Geometry {
+function createGeometry(state: PresentationGeometryState, worldOffset = 0): Geometry {
+  if (state.type === 'geometry-collection') return createOpenLayersGeometry(state, worldOffset);
   if (state.type === 'point') return new Point(copyPresentationCoordinate(state.coordinates, worldOffset));
   if (state.type === 'polyline') return new LineString(state.coordinates.map((coordinate) => copyPresentationCoordinate(coordinate, worldOffset)));
   if (state.type === 'polygon') return createPresentedPolygonGeometry(state, worldOffset);
@@ -1015,7 +1017,11 @@ function createGeometry(state: RenderGeometryState, worldOffset = 0): Geometry {
 }
 
 /** 兼容类型不变时复用 OpenLayers Geometry，仅在类型变化时替换实例。 */
-function updateFeatureGeometry(feature: Feature<Geometry>, state: RenderGeometryState, worldOffset = 0): void {
+function updateFeatureGeometry(feature: Feature<Geometry>, state: PresentationGeometryState, worldOffset = 0): void {
+  if (state.type === 'geometry-collection') {
+    projectRenderGeometry(feature, state, worldOffset);
+    return;
+  }
   const geometry = feature.getGeometry();
   if (state.type === 'point' && geometry instanceof Point) {
     if (flatCoordinatesEqual(geometry, state.coordinates, worldOffset)) return;

@@ -1,6 +1,6 @@
 import type { AnimationChannel, AnimationSpec, AnimationStatus } from '../animation/types.js';
 import type { ElementSelector, ElementState } from '../element/types.js';
-import type { RenderGeometryState } from '../shape/types.js';
+import type { PresentationGeometryState } from '../shape/types.js';
 
 export interface AnimationControlHandle {
   /** 动画当前的生命周期状态。 */
@@ -22,7 +22,7 @@ export interface AnimationControlPort {
 
 export interface AnimationPreviewPort {
   /** 复用调用方在同一帧生成的渲染几何更新 Element 动画预览。 */
-  setPreview(state: Readonly<ElementState>, geometry: RenderGeometryState): void;
+  setPreview(state: Readonly<ElementState>, geometry: PresentationGeometryState): void;
   /** 清除指定 Element 的动画预览。 */
   clearPreview(elementId: string): void;
 }

@@ -4,6 +4,7 @@ import Geometry from 'ol/geom/Geometry.js';
 import LineString from 'ol/geom/LineString.js';
 import MultiPoint from 'ol/geom/MultiPoint.js';
 import Point from 'ol/geom/Point.js';
+import Polygon from 'ol/geom/Polygon.js';
 import type Interaction from 'ol/interaction/Interaction.js';
 import type BaseLayer from 'ol/layer/Base.js';
 import VectorLayer from 'ol/layer/Vector.js';
@@ -24,6 +25,7 @@ import {
   editInsertionAnchorHoverStyle
 } from '../src/adapters/openlayers/interactions/EditAnchorVisuals.js';
 import { TransformInteractionAdapter } from '../src/adapters/openlayers/interactions/TransformInteractionAdapter.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { PresentedPolygonGeometry } from '../src/adapters/openlayers/PresentedPolygonGeometry.js';
 import type { StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import type { TransformHitTest } from '../src/adapters/openlayers/transform/HitTest.js';
@@ -971,6 +973,72 @@ describe('TransformInteractionAdapter', () => {
     input.handleEvent(pointerGestureEvent('pointerdown', [50 * 360 + 5, 0]));
 
     expect(received).toContainEqual({ type: 'copy-preview-confirm', delta: { x: 5, y: 0 } });
+    handle.destroy();
+  });
+
+  it('keeps a composite flag copy preview and its label synchronized while preserving child identities', () => {
+    const map = new MapHarness();
+    const binding = {
+      wrapsX: vi.fn(() => true),
+      suppressProjection: vi.fn(() => ({ release: vi.fn() }))
+    } as unknown as FeatureBinding;
+    const styles = { compile: vi.fn(() => new Style()) } as unknown as StyleCompiler;
+    const render = { registerTarget: vi.fn(() => ({ destroy: vi.fn() })) } as unknown as LayerRenderPort;
+    const adapter = new TransformInteractionAdapter(map as unknown as OlMap, { atPixel: () => [] } as unknown as TransformHitTest, binding, styles, render);
+    const handle = adapter.open('transform-copy-flag', options, vi.fn());
+    handle.setTarget(polygonTarget());
+    handle.startCopyPreview(
+      {
+        geometry: {
+          type: 'geometry-collection',
+          children: [
+            {
+              type: 'polygon',
+              coordinates: [
+                [
+                  [0, -80],
+                  [48, -80],
+                  [48, -40],
+                  [0, -40],
+                  [0, -80]
+                ]
+              ]
+            },
+            {
+              type: 'polyline',
+              coordinates: [
+                [0, 0],
+                [0, -80]
+              ]
+            }
+          ],
+          label: { coordinate: [24, -60], text: '旗帜', visualScale: 1.5 }
+        },
+        style: {}
+      },
+      [100, 50]
+    );
+    const copy = transformSource(map)
+      .getFeatures()
+      .find((feature) => feature.get('ol-engine-transform-copy') === true);
+    const collection = copy?.getGeometry();
+    if (!(collection instanceof PresentedGeometryCollection)) throw new Error('Transform flag copy preview was not created');
+    const children = collection.getPresentationChildren();
+
+    expect(geometryCenter(copy)).toEqual([100, 50]);
+    expect(children[0]).toBeInstanceOf(Polygon);
+    expect(children[1]).toBeInstanceOf(LineString);
+    expect(collection.getPresentationLabel()).toEqual({ coordinate: [100, 30], text: '旗帜', visualScale: 1.5 });
+
+    const input = map.interactions.item(0);
+    if (input === null) throw new Error('Transform interaction was not installed.');
+    input.handleEvent(pointerGestureEvent('pointermove', [120, 70]));
+
+    expect(copy?.getGeometry()).toBe(collection);
+    expect(collection.getPresentationChildren()[0]).toBe(children[0]);
+    expect(collection.getPresentationChildren()[1]).toBe(children[1]);
+    expect(geometryCenter(copy)).toEqual([120, 70]);
+    expect(collection.getPresentationLabel()).toEqual({ coordinate: [120, 50], text: '旗帜', visualScale: 1.5 });
     handle.destroy();
   });
 });

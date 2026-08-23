@@ -2,6 +2,8 @@ import type { PathTrackStrokeSpec, StrokeSpec, StylePatch, StyleSpec } from '../
 import type {
   CalloutSizeMode,
   CalloutStyleSpec,
+  FlagSizeMode,
+  FlagStyleSpec,
   LineCasingOptions,
   LineCasingType,
   LineDecorationOptions,
@@ -41,6 +43,8 @@ const invalidFactoryCasingWidth: LineCasingOptions = { color: '#ffff00', width: 
 const invalidDecorationOnlyTrackWidth: LineTracksOptions = { mode: 'none', width: undefined };
 const calloutSizeMode: CalloutSizeMode = 'screen';
 const calloutStyle: CalloutStyleSpec = { sizeMode: 'map' };
+const flagSizeMode: FlagSizeMode = 'map';
+const flagStyle: FlagStyleSpec = { sizeMode: 'screen' };
 
 void [
   invalidSymbolTypeDeletion,
@@ -60,5 +64,7 @@ void [
   invalidFactoryCasingWidth,
   invalidDecorationOnlyTrackWidth,
   calloutSizeMode,
-  calloutStyle
+  calloutStyle,
+  flagSizeMode,
+  flagStyle
 ];

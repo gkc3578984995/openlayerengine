@@ -354,6 +354,13 @@ function defaultStyle(kind: ReturnType<FeatureBinding['renderKind']>, type?: Sha
       text: { text: '文本', fontSize: 14, fill: { type: 'solid', color: '#16324f' }, padding: [8, 12, 8, 12], maxWidth: 240 }
     };
   }
+  if (type === 'rectangle-flag' || type === 'triangle-flag') {
+    return {
+      strokes: [{ color: '#1677ff', width: 2 }],
+      fill: { type: 'solid', color: 'rgba(255, 255, 255, 0.92)' },
+      text: { text: '文本', fontSize: 14, fill: { type: 'solid', color: '#16324f' }, padding: [4, 6, 4, 6] }
+    };
+  }
   if (kind === 'point') return stylePresets['point-default'];
   if (kind === 'polyline') return stylePresets['line-default'];
   return stylePresets['polygon-default'];

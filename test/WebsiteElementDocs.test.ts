@@ -52,6 +52,8 @@ describe('website Element documentation', () => {
     const recordEnd = catalog.indexOf('satisfies Record<ShapeType', recordStart);
 
     expect(shapeTypes).toContain('callout');
+    expect(shapeTypes).toContain('rectangle-flag');
+    expect(shapeTypes).toContain('triangle-flag');
     expect(recordStart).toBeGreaterThan(-1);
     expect(recordEnd).toBeGreaterThan(recordStart);
     expect(catalog).toMatch(/shapeExamples[\s\S]{0,240}shapeTypes\.map/u);
@@ -98,6 +100,17 @@ describe('website Element documentation', () => {
     expect(view).toMatch(/const shapeRows = shapeExamples\.map\(/u);
     expect(demo).toContain('v-for="group in filteredGroups"');
     expect(demo).toMatch(/geometry:\s*createShapeExampleInput\(/u);
+    for (const type of ['rectangle-flag', 'triangle-flag']) {
+      expect(view).toContain(type);
+      expect(demo).toContain(type);
+    }
+    expect(demo).toContain('poleBase');
+    expect(demo).toContain("flag: { sizeMode: 'map' }");
+    expect(view).toContain('id="flag-layout"');
+    expect(view).toContain('固定拖拽开始前的派生 p1');
+    expect(view).toContain('最后一条可见行显示省略号');
+    expect(view).toContain('不接受 nativeStyle 或');
+    expect(view).toContain('Linework。文字只在旗面安全区内布局');
   });
 
   it('documents and demonstrates complete Element geometry details', async () => {
@@ -117,6 +130,8 @@ describe('website Element documentation', () => {
     expect(view).toContain('[minX, minY, maxX, maxY]');
     expect(view).toContain('earth.view.toGeographicCoordinates()');
     expect(view).toContain('不会把第 N 个世界中的坐标自动归一化到基础世界');
+    expect(view).toContain('poleBase + 派生尺寸点');
+    expect(view).toContain('不会暴露内部');
 
     expect(demo).toContain('const info = element.geometryDetails;');
     expect(demo).toContain('selectedGeometryDetails.value = info;');
@@ -242,6 +257,7 @@ describe('website Element documentation', () => {
     const factorySnippet = extractRegion(lineworkDemo, 'linework-factory');
     const applySnippet = extractRegion(lineworkDemo, 'linework-apply');
     const calloutSnippet = extractRegion(stylesDemo, 'callout-style');
+    const flagSnippet = extractRegion(stylesDemo, 'flag-style');
     expect(factorySnippet).toContain('lineStyles.polyline({');
     expect(factorySnippet).toContain('lineStyles.polygon({');
     expect(factorySnippet).toContain("{ mode: 'double', patterns: ['solid', 'dashed'], width: trackWidth.value }");
@@ -296,7 +312,14 @@ describe('website Element documentation', () => {
     expect(stylesDemo).toContain('UnsupportedOperationError, lineStyles, stylePresets, useEarth');
     expect(calloutSnippet).toContain('...lineStyles.polygon({');
     expect(calloutSnippet).not.toContain('strokes:');
+    expect(flagSnippet).toContain('flag: { sizeMode: flagSizeMode.value }');
+    expect(flagSnippet).toContain('type: flagType.value');
+    expect(flagSnippet).toContain("flagType.value === 'rectangle-flag'");
+    expect(stylesView).toContain("name: 'flag'");
+    expect(stylesView).toContain("'FlagStyleSpec'");
+    expect(stylesView).toContain("'FlagSizeMode'");
     expect(lineworkView).toContain('lune-polygon、callout');
+    expect(lineworkView).toContain('rectangle-flag 与 triangle-flag');
     expect(lineworkView).toContain('框体与可见尾巴组成的最终闭合外环');
     expect(stylesView).toContain('普通描边和 Linework 的全部长度量');
   });

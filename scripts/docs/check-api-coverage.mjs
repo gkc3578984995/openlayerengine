@@ -22,8 +22,8 @@ function findMethod(type, name) {
   return type.methods.find((method) => method.name === name);
 }
 
-const expectedCounts = { class: 12, interface: 138, typeAlias: 75 };
-assert(model.apiCatalog.length === 225, `公开类型目录数量应为 225，实际为 ${model.apiCatalog.length}`);
+const expectedCounts = { class: 12, interface: 139, typeAlias: 76 };
+assert(model.apiCatalog.length === 227, `公开类型目录数量应为 227，实际为 ${model.apiCatalog.length}`);
 for (const [kind, expected] of Object.entries(expectedCounts)) {
   const actual = model.apiCatalog.filter((entry) => entry.kind === kind).length;
   assert(actual === expected, `${kind} 数量应为 ${expected}，实际为 ${actual}`);
@@ -111,7 +111,7 @@ assert(findMethod(findType('ControlService'), 'enableGraticule'), 'ControlServic
 assert(findMethod(findType('ControlService'), 'enableScaleLine'), 'ControlService.enableScaleLine 未写入类型目录');
 
 const shapeInput = findType('ShapeInput');
-assert(shapeInput.variants.length === 3, 'ShapeInput 必须展开 Circle、Callout 与普通 Shape 三个对象分支');
+assert(shapeInput.variants.length === 4, 'ShapeInput 必须展开 Circle、Callout、Flag 与普通 Shape 四个对象分支');
 assert(
   shapeInput.variants.some((variant) => variant.properties.some((property) => property.name === 'radius')),
   'ShapeInput Circle 分支缺少 radius'
@@ -121,6 +121,12 @@ assert(
     ['anchor', 'center', 'size', 'referenceResolution'].every((name) => variant.properties.some((property) => property.name === name))
   ),
   'ShapeInput Callout 分支缺少 anchor、center、size 或 referenceResolution'
+);
+assert(
+  shapeInput.variants.some((variant) =>
+    ['poleBase', 'size', 'referenceResolution'].every((name) => variant.properties.some((property) => property.name === name))
+  ),
+  'ShapeInput Flag 分支缺少 poleBase、size 或 referenceResolution'
 );
 assert(
   shapeInput.variants.some((variant) => variant.properties.some((property) => property.name === 'controlPoints')),

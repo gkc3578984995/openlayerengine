@@ -46,6 +46,14 @@ const representativePoints = {
     [0, 0],
     [4, 2]
   ],
+  'rectangle-flag': [
+    [0, 0],
+    [80, -100]
+  ],
+  'triangle-flag': [
+    [0, 0],
+    [-80, -100]
+  ],
   'attack-arrow': [
     [0, 0],
     [2, 0],

@@ -23,6 +23,9 @@ describe('Transform shape capabilities', () => {
       else if (after?.geometry.type === 'callout') {
         expect(after.geometry.anchor).toEqual([representativePoints.callout[0][0] + 3, representativePoints.callout[0][1] - 2]);
         expect(after.geometry.center).toEqual([representativePoints.callout[1][0] + 3, representativePoints.callout[1][1] - 2]);
+      } else if (after?.geometry.type === 'rectangle-flag' || after?.geometry.type === 'triangle-flag') {
+        expect(after.geometry.poleBase).toEqual([representativePoints[type][0][0] + 3, representativePoints[type][0][1] - 2]);
+        expect(after.geometry.size).toEqual(before?.geometry.type === after.geometry.type ? before.geometry.size : undefined);
       } else expect(after?.geometry.controlPoints[0]).toEqual([representativePoints[type][0][0] + 3, representativePoints[type][0][1] - 2]);
     }
   });
@@ -239,6 +242,64 @@ describe('Transform shape capabilities', () => {
     });
     session.finish();
     expect(harness.store.get('callout')?.geometry).toEqual(resized);
+  });
+
+  it.each(['rectangle-flag', 'triangle-flag'] as const)('keeps %s transform translate-only and edits exactly pole-base plus signed size handles', (type) => {
+    const harness = createTransformHarness({});
+    const original = addElement(harness, 'flag', type, representativePoints[type]);
+    if (original.geometry.type !== type) throw new Error(`Expected a ${type} fixture`);
+    const session = harness.service.select(original.id, { toolbar: {} });
+    const edits: ShapeState[] = [];
+    session.on('edit', ({ state }) => edits.push(state.geometry));
+
+    expect(harness.interaction.handle?.target).toMatchObject({
+      mode: 'transform',
+      canTranslate: true,
+      canRotate: false,
+      canScale: false,
+      canStretch: false,
+      canEditVertices: false,
+      geometry: { type: 'geometry-collection', children: [{ type: 'polygon' }, { type: 'polyline' }] },
+      selectionGeometry: { type: 'polygon' }
+    });
+
+    harness.toolbarPort.command?.('edit');
+    const initialTarget = harness.interaction.handle?.target;
+    expect(initialTarget).toMatchObject({ mode: 'edit', canTranslate: false, canEditVertices: true });
+    expect(initialTarget?.editAnchors).toEqual([
+      expect.objectContaining({ kind: 'control', index: 0, role: 'pole-base', removable: false }),
+      expect.objectContaining({ kind: 'control', index: 1, role: 'size', removable: false })
+    ]);
+    expect(initialTarget?.editAnchors.some((anchor) => anchor.kind === 'insertion')).toBe(false);
+
+    const size = initialTarget?.editAnchors[1];
+    if (size?.kind !== 'control') throw new Error('Missing flag size handle');
+    const flippedTip = [-60, -140] as const;
+    harness.interaction.emit({ type: 'operation-start', operation: 'vertex', delta: { type: 'vertex', index: 1, coordinate: size.coordinate }, anchor: size });
+    harness.interaction.emit({ type: 'operation-end', operation: 'vertex', delta: { type: 'vertex', index: 1, coordinate: flippedTip }, anchor: size });
+
+    const flipped = edits.at(-1);
+    if (flipped?.type !== type) throw new Error('Flag size edit did not preserve its shape type');
+    expect(flipped.poleBase).toEqual(original.geometry.poleBase);
+    expect(flipped.size).toEqual([-60, 140]);
+    expect(flipped.referenceResolution).toBe(original.geometry.referenceResolution);
+    expect(harness.store.get(original.id)?.geometry).toEqual(original.geometry);
+
+    const base = harness.interaction.handle?.target?.editAnchors[0];
+    if (base?.kind !== 'control') throw new Error('Missing flag pole-base handle');
+    const movedBase = [10, 20] as const;
+    harness.interaction.emit({ type: 'operation-start', operation: 'vertex', delta: { type: 'vertex', index: 0, coordinate: base.coordinate }, anchor: base });
+    harness.interaction.emit({ type: 'operation-end', operation: 'vertex', delta: { type: 'vertex', index: 0, coordinate: movedBase }, anchor: base });
+
+    const rebased = edits.at(-1);
+    if (rebased?.type !== type) throw new Error('Flag pole-base edit did not preserve its shape type');
+    expect(rebased.poleBase).toEqual(movedBase);
+    expect(rebased.size).toEqual([-70, 160]);
+    expect(harness.interaction.handle?.target?.editAnchors[1]).toMatchObject({ coordinate: flippedTip, role: 'size' });
+    expect(harness.store.get(original.id)?.geometry).toEqual(original.geometry);
+
+    session.finish();
+    expect(harness.store.get(original.id)?.geometry).toEqual(rebased);
   });
 
   it('moves only the Callout frame through contextual Edit center history and commits it on finish', () => {

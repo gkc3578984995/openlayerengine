@@ -4,6 +4,7 @@ import type {
   ArrowDecorationSpec,
   CalloutStyleSpec,
   CircleSymbolSpec,
+  FlagStyleSpec,
   IconSymbolSpec,
   InlinePathTextPlacementSpec,
   InlinePathTextSpec,
@@ -23,7 +24,7 @@ import type {
   TextSpec
 } from './types.js';
 
-const styleFields = new Set(['symbol', 'strokes', 'fill', 'text', 'decorations', 'linework', 'callout', 'zIndex']);
+const styleFields = new Set(['symbol', 'strokes', 'fill', 'text', 'decorations', 'linework', 'callout', 'flag', 'zIndex']);
 const strokeFields = new Set(['color', 'width', 'lineDash', 'lineDashOffset', 'lineCap', 'lineJoin', 'miterLimit', 'fitPatternOnce']);
 const pathTrackStrokeFields = new Set([...strokeFields].filter((field) => field !== 'fitPatternOnce'));
 const circleFields = new Set(['type', 'radius', 'fill', 'stroke']);
@@ -96,6 +97,7 @@ const inlinePathTextFields = new Set([
   'gapPadding'
 ]);
 const calloutFields = new Set(['sizeMode']);
+const flagFields = new Set(['sizeMode']);
 const circleOnlyPatchFields = new Set(['radius', 'fill', 'stroke']);
 const iconOnlyPatchFields = new Set([...iconFields].filter((field) => field !== 'type'));
 
@@ -115,6 +117,7 @@ export function assertStructuredStyleSpec(value: unknown): asserts value is Styl
     assertLinework(style.linework);
   }
   if (hasDefined(style, 'callout')) assertCalloutStyle(style.callout, 'Style callout');
+  if (hasDefined(style, 'flag')) assertFlagStyle(style.flag, 'Style flag');
   if (hasDefined(style, 'zIndex')) finiteNumber(style.zIndex, 'Style zIndex');
 }
 
@@ -134,6 +137,7 @@ export function assertStructuredStylePatchData(value: unknown): asserts value is
     assertLinework(patch.linework);
   }
   if (hasDefined(patch, 'callout')) assertCalloutStyle(patch.callout, 'Style callout patch');
+  if (hasDefined(patch, 'flag')) assertFlagStyle(patch.flag, 'Style flag patch');
   if (hasDefined(patch, 'zIndex')) finiteNumber(patch.zIndex, 'Style patch zIndex');
 }
 
@@ -141,6 +145,12 @@ function assertCalloutStyle(value: unknown, label: string): asserts value is Cal
   const callout = record(value, label);
   assertKnownFields(callout, calloutFields, label);
   if (hasDefined(callout, 'sizeMode')) oneOf(callout.sizeMode, ['map', 'screen'], `${label} sizeMode`);
+}
+
+function assertFlagStyle(value: unknown, label: string): asserts value is FlagStyleSpec {
+  const flag = record(value, label);
+  assertKnownFields(flag, flagFields, label);
+  if (hasDefined(flag, 'sizeMode')) oneOf(flag.sizeMode, ['map', 'screen'], `${label} sizeMode`);
 }
 
 function assertSymbol(value: unknown, partial: boolean): asserts value is CircleSymbolSpec | IconSymbolSpec {

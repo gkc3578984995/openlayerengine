@@ -1,10 +1,6 @@
 import type Collection from 'ol/Collection.js';
 import Feature from 'ol/Feature.js';
-import Circle from 'ol/geom/Circle.js';
 import type Geometry from 'ol/geom/Geometry.js';
-import LineString from 'ol/geom/LineString.js';
-import Point from 'ol/geom/Point.js';
-import Polygon from 'ol/geom/Polygon.js';
 import Interaction from 'ol/interaction/Interaction.js';
 import type BaseLayer from 'ol/layer/Base.js';
 import LayerGroup from 'ol/layer/Group.js';
@@ -26,9 +22,10 @@ import type {
   DrawInteractionSpec
 } from '../../../core/ports/DrawInteractionPort.js';
 import { defaultErrorReporter, type ErrorReporter } from '../../../core/ports/ErrorReporter.js';
-import type { RenderGeometryState } from '../../../core/shape/types.js';
+import type { PresentationGeometryState, RenderGeometryState } from '../../../core/shape/types.js';
+import { createOpenLayersGeometry, openLayersGeometrySupportsState, updateOpenLayersGeometry } from '../GeometryCodec.js';
 import type { LayerAdapter } from '../LayerAdapter.js';
-import { createPresentedPolygonGeometry, PresentedPolygonGeometry, updatePresentationLabel } from '../PresentedPolygonGeometry.js';
+import { copyPresentationLabel } from '../PresentedPolygonGeometry.js';
 import { markInternalTransientLayer } from '../internalLayerRole.js';
 import type { StyleCompiler } from '../style/StyleCompiler.js';
 
@@ -39,7 +36,7 @@ type CompiledPreviewStyle = ReturnType<StyleCompiler['compile']>;
 
 /** 写入 OpenLayers 前已经完成校验、复制和样式编译的预览快照。 */
 interface PreparedPreview {
-  readonly geometry: RenderGeometryState;
+  readonly geometry: PresentationGeometryState;
   readonly styleIdentity: object;
   readonly compiledStyle: CompiledPreviewStyle;
 }
@@ -210,7 +207,7 @@ class OpenLayersDrawInteractionHandle implements DrawInteractionHandle {
   /**
    * 当前交互使用的水平世界范围快照；目标投影不支持水平环绕时为 `undefined`。
    */
-  readonly world: HorizontalWorld | undefined;
+  readonly world?: HorizontalWorld;
   #preview: PreviewFeature | undefined;
   /** 当前 Feature 对应的完整语义快照，用于同类型原位更新和异常回滚。 */
   #previewState: PreparedPreview | undefined;
@@ -266,7 +263,7 @@ class OpenLayersDrawInteractionHandle implements DrawInteractionHandle {
     this.#interaction = interaction;
     this.#spec = spec;
     this.#listener = listener;
-    this.world = world;
+    if (world !== undefined) this.world = world;
     this.#errorReporter = errorReporter;
     syncPreviewLayerPresentation(this.#targetLayer, this.#layer);
     this.#targetPresentationKey = this.#targetLayer.on('propertychange', () => {
@@ -961,8 +958,24 @@ function createPreviewFeature(state: PreparedPreview): PreviewFeature {
 }
 
 /** 校验、复制并把可环绕预览整体移回规范世界，保证远世界副本也能进入 OpenLayers 的渲染查询。 */
-function copyRenderGeometryState(state: RenderGeometryState, world?: HorizontalWorld): RenderGeometryState {
+function copyRenderGeometryState(state: PresentationGeometryState, world?: HorizontalWorld): PresentationGeometryState {
   const worldOffset = previewWorldOffset(state, world);
+  return copyPresentationGeometryWithOffset(state, worldOffset);
+}
+
+function copyPresentationGeometryWithOffset(state: PresentationGeometryState, worldOffset: number): PresentationGeometryState {
+  if (state.type === 'geometry-collection') {
+    const label = copyPresentationLabel(state.label, worldOffset);
+    return Object.freeze({
+      type: state.type,
+      children: Object.freeze(state.children.map((child) => copyRenderGeometryWithOffset(child, worldOffset))),
+      ...(label === undefined ? {} : { label })
+    });
+  }
+  return copyRenderGeometryWithOffset(state, worldOffset);
+}
+
+function copyRenderGeometryWithOffset(state: RenderGeometryState, worldOffset: number): RenderGeometryState {
   if (state.type === 'point') return Object.freeze({ type: state.type, coordinates: copyFrozenCoordinate(state.coordinates, worldOffset) });
   if (state.type === 'polyline') {
     return Object.freeze({
@@ -992,7 +1005,7 @@ function copyRenderGeometryState(state: RenderGeometryState, world?: HorizontalW
 }
 
 /** 使用首个坐标计算整幅草稿回到规范世界所需的统一水平偏移，避免破坏跨越日期变更线的连续几何。 */
-function previewWorldOffset(state: RenderGeometryState, world: HorizontalWorld | undefined): number {
+function previewWorldOffset(state: PresentationGeometryState, world: HorizontalWorld | undefined): number {
   if (world === undefined) return 0;
   const anchor = previewAnchor(state);
   if (anchor === undefined) return 0;
@@ -1003,7 +1016,14 @@ function previewWorldOffset(state: RenderGeometryState, world: HorizontalWorld |
 }
 
 /** 读取草稿的稳定水平锚点；空折线或空多边形无需世界转换。 */
-function previewAnchor(state: RenderGeometryState): Coordinate | undefined {
+function previewAnchor(state: PresentationGeometryState): Coordinate | undefined {
+  if (state.type === 'geometry-collection') {
+    for (const child of state.children) {
+      const anchor = previewAnchor(child);
+      if (anchor !== undefined) return anchor;
+    }
+    return undefined;
+  }
   if (state.type === 'point') return state.coordinates;
   if (state.type === 'circle') return state.center;
   if (state.type === 'polyline') return state.coordinates[0];
@@ -1013,47 +1033,17 @@ function previewAnchor(state: RenderGeometryState): Coordinate | undefined {
   return undefined;
 }
 
-function geometrySupportsState(geometry: Geometry, state: RenderGeometryState): boolean {
-  if (state.type === 'point') return geometry instanceof Point;
-  if (state.type === 'polyline') return geometry instanceof LineString;
-  if (state.type === 'polygon') return geometry instanceof Polygon && (state.label === undefined || geometry instanceof PresentedPolygonGeometry);
-  return geometry instanceof Circle;
+function geometrySupportsState(geometry: Geometry, state: PresentationGeometryState): boolean {
+  return openLayersGeometrySupportsState(geometry, state);
 }
 
 /** 只通过 OpenLayers 公共 setter 原子发布一种完整 Geometry 状态。 */
-function applyGeometryState(geometry: Geometry, state: RenderGeometryState): void {
-  if (state.type === 'point' && geometry instanceof Point) {
-    geometry.setCoordinates(copyCoordinate(state.coordinates));
-    return;
-  }
-  if (state.type === 'polyline' && geometry instanceof LineString) {
-    geometry.setCoordinates(state.coordinates.map(copyCoordinate));
-    return;
-  }
-  if (state.type === 'polygon' && geometry instanceof Polygon) {
-    geometry.setCoordinates(state.coordinates.map((ring) => ring.map(copyCoordinate)));
-    updatePresentationLabel(geometry, state.label);
-    return;
-  }
-  if (state.type === 'circle' && geometry instanceof Circle) {
-    geometry.setCenterAndRadius(copyCoordinate(state.center), state.radius);
-    return;
-  }
-  throw new InvalidArgumentError('Draw preview geometry type changed during in-place update');
+function applyGeometryState(geometry: Geometry, state: PresentationGeometryState): void {
+  if (!updateOpenLayersGeometry(geometry, state)) throw new InvalidArgumentError('Draw preview geometry type changed during in-place update');
 }
 
-function createGeometry(state: RenderGeometryState): Geometry {
-  if (state.type === 'point') return new Point(copyCoordinate(state.coordinates));
-  if (state.type === 'polyline') return new LineString(state.coordinates.map(copyCoordinate));
-  if (state.type === 'polygon') return createPresentedPolygonGeometry(state);
-  if (!Number.isFinite(state.radius) || state.radius < 0) throw new InvalidArgumentError('Draw preview circle radius must be a finite non-negative number');
-  return new Circle(copyCoordinate(state.center), state.radius);
-}
-
-function copyCoordinate(value: Coordinate): number[] {
-  const coordinate = safeCoordinate(value);
-  if (coordinate === undefined) throw new InvalidArgumentError('Draw preview coordinate must contain two or three finite numbers');
-  return [...coordinate];
+function createGeometry(state: PresentationGeometryState): Geometry {
+  return createOpenLayersGeometry(state);
 }
 
 function safeCoordinate(value: unknown): Coordinate | undefined {

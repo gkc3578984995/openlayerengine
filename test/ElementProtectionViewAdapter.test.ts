@@ -20,6 +20,7 @@ import { ElementProtectionViewAdapter } from '../src/adapters/openlayers/Element
 import { GeometryCodec } from '../src/adapters/openlayers/GeometryCodec.js';
 import { LayerAdapter } from '../src/adapters/openlayers/LayerAdapter.js';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
+import { PresentedGeometryCollection } from '../src/adapters/openlayers/PresentedGeometryCollection.js';
 import { StyleCompiler } from '../src/adapters/openlayers/style/StyleCompiler.js';
 import { basicShapeDefinitions } from '../src/builtins/shapes/basic.js';
 import { ElementStore } from '../src/core/element/ElementStore.js';
@@ -262,16 +263,16 @@ function fakeCanvasContext() {
   };
 }
 
-function renderMask(feature: Feature<Geometry>, coordinates: unknown) {
+function renderMask(feature: Feature<Geometry>, coordinates: unknown, renderedGeometry: Geometry | undefined = feature.getGeometry()) {
   const style = maskStyle(feature);
   const renderer = style.getRenderer();
-  if (renderer === null) throw new Error('Missing protection renderer');
+  if (renderer === null || renderedGeometry === undefined) throw new Error('Missing protection renderer');
   const context = fakeCanvasContext();
   renderer(coordinates as never, {
     context: context as unknown as CanvasRenderingContext2D,
     pixelRatio: 2,
     rotation: 0,
-    geometry: feature.getGeometry() as Geometry
+    geometry: renderedGeometry
   });
   return { context, style };
 }
@@ -403,6 +404,38 @@ describe('ElementProtectionViewAdapter', () => {
 
     adapter.destroy();
     expect(presentation.listeners.size).toBe(0);
+  });
+
+  it('decomposes a protected flag collection into a filled face, stroked pole, and face-based label anchor', () => {
+    const { adapter, layers, map, roots, store } = setup(testShapePresentation);
+    const element = addElement(store, {
+      id: 'protected-flag',
+      type: 'rectangle-flag',
+      geometry: { type: 'rectangle-flag', poleBase: [0, 0], size: [48, 80], referenceResolution: 1 },
+      style: { text: { text: '旗帜' }, flag: { sizeMode: 'map' } },
+      layerId: 'layer-a',
+      visible: true
+    });
+    adapter.upsert(element, protection(element.id, '张三'));
+
+    const feature = requireSource(protectionLayer(map.layers, layers.requireLayer('layer-a'))).getFeatures()[0];
+    const geometry = feature?.getGeometry();
+    if (feature === undefined || !(geometry instanceof PresentedGeometryCollection)) throw new Error('Protected flag must use a GeometryCollection');
+    const [face, pole] = geometry.getPresentationChildren();
+    if (!(face instanceof Polygon) || !(pole instanceof LineString)) throw new Error('Protected flag children must be face then pole');
+
+    const faceRender = renderMask(feature, face.getCoordinates(), face);
+    const poleRender = renderMask(feature, pole.getCoordinates(), pole);
+    expect(faceRender.context.closePath).toHaveBeenCalled();
+    expect(faceRender.context.fill).toHaveBeenCalledOnce();
+    expect(faceRender.context.stroke).toHaveBeenCalledTimes(2);
+    expect(poleRender.context.closePath).not.toHaveBeenCalled();
+    expect(poleRender.context.fill).not.toHaveBeenCalled();
+    expect(poleRender.context.stroke).toHaveBeenCalledTimes(2);
+    expect(overlayHarness.instances[0]?.position).toEqual([24, -60]);
+    expect(roots[0]?.textContent).toBe('🔒 张三 正在编辑');
+
+    adapter.destroy();
   });
 
   it('View 位于远端 world copy 时把保护标签放到最近副本并保持可见', () => {

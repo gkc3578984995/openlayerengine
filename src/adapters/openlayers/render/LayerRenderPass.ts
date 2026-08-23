@@ -26,7 +26,7 @@ import type {
   LayerRenderTargetHandle,
   LayerRenderTargetSpec
 } from '../../../core/ports/LayerRenderPort.js';
-import type { RenderGeometryState } from '../../../core/shape/types.js';
+import type { PresentationGeometryState } from '../../../core/shape/types.js';
 import type { StyleSpec } from '../../../core/style/types.js';
 import { styleVisualOutsetPx } from '../../../core/style/visualOutset.js';
 import type { FeatureBinding } from '../FeatureBinding.js';
@@ -67,7 +67,7 @@ interface LoopRecord {
 interface CachedPrimitive {
   readonly feature: Feature<Geometry>;
   readonly canonicalFeature: Feature<Geometry>;
-  geometryInput: RenderGeometryState;
+  geometryInput: PresentationGeometryState;
   styleInput: LayerRenderPrimitive['style'];
   compiledStyle: CompiledPresentationStyle;
   compiledStyleRevision: number | undefined;

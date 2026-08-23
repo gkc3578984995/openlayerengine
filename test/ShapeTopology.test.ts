@@ -17,6 +17,7 @@ const variableOpen = new Set<ShapeType>(['polyline', 'curve-polyline', 'attack-a
 const variableClosed = new Set<ShapeType>(['polygon', 'closed-curve-polygon']);
 const structural = new Set<ShapeType>([...variableOpen, ...variableClosed]);
 const freehand = new Set<ShapeType>(['polyline', 'polygon']);
+const contextualEdit = new Set<ShapeType>(['callout', 'rectangle-flag', 'triangle-flag']);
 
 const fixedAutoFinish = new Map<ShapeType, number>([
   ['point', 1],
@@ -33,16 +34,18 @@ const fixedAutoFinish = new Map<ShapeType, number>([
   ['sector', 3],
   ['lune-polygon', 3],
   ['lune-polyline', 3],
-  ['callout', 2]
+  ['callout', 2],
+  ['rectangle-flag', 2],
+  ['triangle-flag', 2]
 ]);
 
 describe('shape editing topology', () => {
   it('declares the exact semantic topology and freehand matrix for every shape', () => {
-    expect(shapeTypes).toHaveLength(21);
+    expect(shapeTypes).toHaveLength(23);
 
     for (const type of shapeTypes) {
       const shape = definition(type);
-      if (type === 'callout') {
+      if (contextualEdit.has(type)) {
         expect(shape.editTopology).toBeUndefined();
         expect(shape.presentation?.edit).toBeDefined();
         expect(shape.capabilities.has('edit')).toBe(true);
