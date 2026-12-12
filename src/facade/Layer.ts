@@ -23,6 +23,7 @@ const layerStates = new WeakMap<Layer, LayerHandleState>();
  * 地图 Layer 的实时句柄，可读取状态、提交更新或移除图层。
  *
  * Layer 由 `earth.layers` 返回，请不要手动创建。
+ * 句柄可直接保存在 Vue 的 `reactive()` 状态中，实例不接受附加属性。
  *
  * @example
  * ```ts
@@ -145,7 +146,7 @@ export class Layer {
 /** 由内部状态构造公共 Layer 句柄。 */
 export function constructLayerHandle(internal: unknown): Layer {
   const Constructor = Layer as unknown as new (token: symbol, state: unknown) => Layer;
-  return new Constructor(layerToken, internal);
+  return Object.preventExtensions(new Constructor(layerToken, internal));
 }
 
 /** 读取 Layer 句柄的内部状态。 */

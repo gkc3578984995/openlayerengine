@@ -384,8 +384,12 @@ function disposePoints() {
               <ApiReference kind="method" to="#api-method-query">query</ApiReference> 展示实时列表，并调用 Layer 的
               <ApiReference kind="method" to="#api-method-layer-update">update</ApiReference>、
               <ApiReference kind="method" to="#api-method-layer-show">show</ApiReference>、
-              <ApiReference kind="method" to="#api-method-layer-hide">hide</ApiReference> 与
-              <ApiReference kind="method" to="#api-method-layer-remove">remove</ApiReference>。
+              <ApiReference kind="method" to="#api-method-layer-hide">hide</ApiReference> 调整展示状态。
+            </p>
+            <p>
+              示例将 <ApiReference kind="type" to="#api-type-layer">Layer</ApiReference> 直接保存在 Vue 的 <code>reactive()</code> 状态中。 移除时读取句柄的
+              <ApiReference kind="property" to="#api-property-id">id</ApiReference>，再调用
+              <ApiReference kind="method" to="#api-method-remove">layers.remove</ApiReference>。Vue 会跟踪句柄的赋值和替换。
             </p>
           </template>
           <template #preview><LayerServiceDemo ref="layerServiceDemoRef" /></template>
@@ -421,8 +425,13 @@ function disposePoints() {
         <ApiTable :columns="methodColumns" :rows="serviceRows" />
 
         <el-alert class="doc-prose__alert" type="warning" :closable="false" show-icon title="Layer 是服务返回的句柄">
-          虽然 Layer 是包根导出的类，但不能由用户直接构造；请始终从 earth.layers.add()、get() 或 query() 获得实例。
+          通过 <ApiReference kind="method" to="#api-method-add">add</ApiReference>、 <ApiReference kind="method" to="#api-method-get">get</ApiReference> 或
+          <ApiReference kind="method" to="#api-method-query">query</ApiReference> 获得句柄。请将自定义属性存放在业务状态中。
         </el-alert>
+        <p>
+          <ApiReference kind="method" to="#api-method-layer-remove">Layer.remove</ApiReference> 只操作该句柄对应的图层。同 ID 重新注册后，旧句柄无法移除新图层。
+          <ApiReference kind="method" to="#api-method-remove">layers.remove</ApiReference> 则按 ID 移除当前注册的图层。
+        </p>
 
         <h3 id="api-layer-properties" class="doc-h3">Layer 属性</h3>
         <ApiTable :columns="propertyColumns" :rows="layerProperties" />

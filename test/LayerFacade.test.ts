@@ -1,6 +1,7 @@
 import VectorLayer from 'ol/layer/Vector.js';
 import VectorSource from 'ol/source/Vector.js';
 import { describe, expect, it, vi } from 'vitest';
+import { reactive } from 'vue';
 import { LayerAdapter } from '../src/adapters/openlayers/LayerAdapter.js';
 import { NativeRefRegistry } from '../src/adapters/openlayers/NativeRefRegistry.js';
 import { ElementStore } from '../src/core/element/ElementStore.js';
@@ -23,6 +24,36 @@ function setup() {
 
 describe('Layer facade', () => {
   coversCapabilities('earth-layer-handle-lifecycle', 'layer-visibility-opacity-order', 'layer-param-snapshot');
+
+  it('reads a layer ID in Vue reactive state and removes the layer by ID', () => {
+    const { layers, map } = setup();
+    const layer = layers.add({ kind: 'tile', id: 'osm-base', preset: 'osm' });
+    const native = layer.olLayer;
+    const state = reactive({ layer });
+
+    expect(state.layer.id).toBe('osm-base');
+    expect(state.layer).toBe(layer);
+    expect(state.layer.olLayer).toBe(native);
+    expect(layers.remove(state.layer.id)).toBe(true);
+    expect(map.getLayers().getArray()).not.toContain(native);
+
+    const replacement = layers.add({ kind: 'tile', id: 'osm-base', preset: 'osm' });
+    expect(() => state.layer.remove()).toThrow(ObjectDisposedError);
+    expect(layers.get('osm-base')).toBe(replacement);
+  });
+
+  it('removes a layer through its Vue-held handle and keeps a same-ID replacement attached', () => {
+    const { layers, map } = setup();
+    const state = reactive({ layer: layers.add({ kind: 'tile', id: 'osm-base', preset: 'osm' }) });
+
+    state.layer.remove();
+    expect(layers.get('osm-base')).toBeUndefined();
+    const replacement = layers.add({ kind: 'tile', id: 'osm-base', preset: 'osm' });
+
+    state.layer.remove();
+    expect(layers.get('osm-base')).toBe(replacement);
+    expect(map.getLayers().getArray()).toContain(replacement.olLayer);
+  });
 
   it('returns one handle per attached generation and safe Core-backed snapshots', () => {
     const { layers } = setup();

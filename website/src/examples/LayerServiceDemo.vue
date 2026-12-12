@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
 import { useEarth } from '@vrsim/earth-engine-ol';
 import type { Earth, Layer, LayerKind } from '@vrsim/earth-engine-ol';
 import '@vrsim/earth-engine-ol/style.css';
@@ -19,7 +19,6 @@ interface LayerRow {
 
 const mapTarget = ref<HTMLDivElement | null>(null);
 const earthRef = shallowRef<Earth | null>(null);
-const businessLayer = shallowRef<Layer | null>(null);
 const opacity = ref(0.75);
 const rows = ref<LayerRow[]>([]);
 const queryLabel = ref('全部图层');
@@ -28,6 +27,8 @@ const operationResult = ref('等待操作');
 const businessState = computed(() => rows.value.find(({ id }) => id === BUSINESS_LAYER_ID));
 
 // #region layer-lifecycle
+const state = reactive<{ layer: Layer | null }>({ layer: null });
+
 const refreshLayers = (kind?: LayerKind) => {
   const earth = earthRef.value;
   if (earth === null) return;
@@ -67,8 +68,20 @@ const addBusinessLayer = () => {
     }
   });
 
-  businessLayer.value = layer;
+  state.layer = layer;
   operationResult.value = `已新增 ${layer.id}`;
+  refreshLayers();
+};
+
+const removeBusinessLayer = () => {
+  const earth = earthRef.value;
+  const layer = state.layer;
+  if (earth === null || layer === null) return;
+
+  earth.elements.remove({ layerId: layer.id });
+  const removed = earth.layers.remove(layer.id);
+  state.layer = null;
+  operationResult.value = removed ? '已通过 layers.remove() 移除业务图层' : '未找到业务图层';
   refreshLayers();
 };
 // #endregion layer-lifecycle
@@ -76,31 +89,20 @@ const addBusinessLayer = () => {
 const updateOpacity = (value: number | number[]) => {
   const nextOpacity = Array.isArray(value) ? (value[0] ?? opacity.value) : value;
   opacity.value = nextOpacity;
-  businessLayer.value?.update({ opacity: nextOpacity });
+  state.layer?.update({ opacity: nextOpacity });
   operationResult.value = `已通过 update() 设置透明度 ${nextOpacity.toFixed(2)}`;
   refreshLayers();
 };
 
 const showBusinessLayer = () => {
-  businessLayer.value?.show();
+  state.layer?.show();
   operationResult.value = '已调用 show()';
   refreshLayers();
 };
 
 const hideBusinessLayer = () => {
-  businessLayer.value?.hide();
+  state.layer?.hide();
   operationResult.value = '已调用 hide()';
-  refreshLayers();
-};
-
-const removeBusinessLayer = () => {
-  const earth = earthRef.value;
-  if (earth === null || businessLayer.value === null) return;
-
-  earth.elements.remove({ layerId: BUSINESS_LAYER_ID });
-  const removed = earth.layers.remove(BUSINESS_LAYER_ID);
-  businessLayer.value = null;
-  operationResult.value = removed ? '已通过 layers.remove() 移除业务图层' : '未找到业务图层';
   refreshLayers();
 };
 
@@ -112,10 +114,10 @@ const focus = () => {
 
 const reset = () => {
   opacity.value = 0.75;
-  if (businessLayer.value === null) {
+  if (state.layer === null) {
     addBusinessLayer();
   } else {
-    businessLayer.value.update({ visible: true, opacity: opacity.value });
+    state.layer.update({ visible: true, opacity: opacity.value });
     operationResult.value = '已恢复业务图层、显隐与透明度';
     refreshLayers();
   }
@@ -141,7 +143,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   earthRef.value?.destroy();
   earthRef.value = null;
-  businessLayer.value = null;
+  state.layer = null;
 });
 </script>
 
@@ -158,10 +160,10 @@ onBeforeUnmount(() => {
     <div class="example-demo__control-panel">
       <div class="example-demo__action-group">
         <div class="example-demo__action-buttons example-demo__actions">
-          <el-button type="primary" :disabled="businessLayer !== null" @click="addBusinessLayer">新增业务图层</el-button>
-          <el-button :disabled="businessLayer === null || businessState?.visible === true" @click="showBusinessLayer">显示</el-button>
-          <el-button :disabled="businessLayer === null || businessState?.visible === false" @click="hideBusinessLayer">隐藏</el-button>
-          <el-button type="danger" plain :disabled="businessLayer === null" @click="removeBusinessLayer">移除业务图层</el-button>
+          <el-button type="primary" :disabled="state.layer !== null" @click="addBusinessLayer">新增业务图层</el-button>
+          <el-button :disabled="state.layer === null || businessState?.visible === true" @click="showBusinessLayer">显示</el-button>
+          <el-button :disabled="state.layer === null || businessState?.visible === false" @click="hideBusinessLayer">隐藏</el-button>
+          <el-button type="danger" plain :disabled="state.layer === null" @click="removeBusinessLayer">移除业务图层</el-button>
           <el-button @click="refreshLayers()">查询全部</el-button>
           <el-button @click="refreshLayers('vector')">只查 vector</el-button>
         </div>
@@ -169,7 +171,7 @@ onBeforeUnmount(() => {
 
       <div class="layer-service-demo__opacity">
         <span>业务图层透明度</span>
-        <el-slider v-model="opacity" :min="0" :max="1" :step="0.05" :disabled="businessLayer === null" @change="updateOpacity" />
+        <el-slider v-model="opacity" :min="0" :max="1" :step="0.05" :disabled="state.layer === null" @change="updateOpacity" />
         <el-tag effect="plain">{{ opacity.toFixed(2) }}</el-tag>
       </div>
     </div>
