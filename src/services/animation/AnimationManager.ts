@@ -2029,7 +2029,7 @@ function normalizeElementSelector(input: ElementSelector): ElementSelector {
     ...(layerId === undefined ? {} : { layerId }),
     ...(type === undefined ? {} : { type }),
     ...(values.visible === undefined ? {} : { visible: values.visible as boolean }),
-    ...(values.predicate === undefined ? {} : { predicate: values.predicate as ElementSelector['predicate'] })
+    ...(values.predicate === undefined ? {} : { predicate: values.predicate as Required<ElementSelector>['predicate'] })
   });
 }
 

@@ -111,9 +111,9 @@ function inspectRequest(input?: string | UseEarthOptions): EarthRequest {
   return {
     ...(id === undefined ? {} : { id }),
     options: normalizeEarthOptions({
-      target: record.target === undefined ? (id ?? DEFAULT_TARGET) : (record.target as EarthOptions['target']),
-      ...(record.view === undefined ? {} : { view: record.view as EarthOptions['view'] }),
-      ...(record.controls === undefined ? {} : { controls: record.controls as EarthOptions['controls'] })
+      target: record.target === undefined ? (id ?? DEFAULT_TARGET) : (record.target as Required<EarthOptions>['target']),
+      ...(record.view === undefined ? {} : { view: record.view as Required<EarthOptions>['view'] }),
+      ...(record.controls === undefined ? {} : { controls: record.controls as Required<EarthOptions>['controls'] })
     }),
     explicitOptions
   };

@@ -13,7 +13,7 @@ import type {
   AnimationTargetProfile
 } from '../../services/animation/types.js';
 import { normalizeColorGradient, sampleColorGradient } from './colorGradient.js';
-import { animationRecord, boolean, channel, copyColor, finite, optionalColor, positive } from './validation.js';
+import { animationRecord, boolean, channel, color, copyColor, finite, positive } from './validation.js';
 
 /** 渐变尾迹使用固定槽位，避免采样点越多就创建越多渲染对象。 */
 const gradientSlotCount = 24;
@@ -94,14 +94,14 @@ export const pathTravelAnimationDefinition = Object.freeze({
         : { speed: positive(record.speed, 1, 'Path-travel speed') }),
       repeat: boolean(record.repeat, true, 'Path-travel repeat'),
       trailLength,
-      ...(record.color === undefined ? {} : { color: optionalColor(record.color, 'Path-travel color') }),
+      ...(record.color === undefined ? {} : { color: color(record.color, '#000000', 'Path-travel color') }),
       ...(record.gradient === undefined ? {} : { gradient: normalizeColorGradient(record.gradient, 'Path-travel gradient') }),
       width: positive(record.width, 2, 'Path-travel width'),
       curvature: finite(record.curvature, 0, 'Path-travel curvature'),
       smoothness,
       showStart: boolean(record.showStart, true, 'Path-travel showStart'),
       showEnd: boolean(record.showEnd, true, 'Path-travel showEnd'),
-      ...(record.endLineColor === undefined ? {} : { endLineColor: optionalColor(record.endLineColor, 'Path-travel endLineColor') }),
+      ...(record.endLineColor === undefined ? {} : { endLineColor: color(record.endLineColor, '#000000', 'Path-travel endLineColor') }),
       finishBehavior
     };
     return Object.freeze(spec);

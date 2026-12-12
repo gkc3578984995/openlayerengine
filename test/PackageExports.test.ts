@@ -34,6 +34,7 @@ const declarationEntry = resolve(declarationRoot, 'index.d.ts');
 const runtimeEntry = resolve(projectRoot, 'dist/esm/index.mjs');
 const styleEntry = resolve(projectRoot, 'dist/style.css');
 const packageJson = JSON.parse(readFileSync(resolve(projectRoot, 'package.json'), 'utf8')) as PackageJson;
+const packageLock: unknown = JSON.parse(readFileSync(resolve(projectRoot, 'package-lock.json'), 'utf8'));
 
 function listFiles(directory: string, extension: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -54,7 +55,7 @@ describe('2.0 发布入口', () => {
   );
 
   it('只发布 ESM 根入口和样式入口', () => {
-    expect(packageJson.version).toBe('2.0.4');
+    expect(packageLock).toMatchObject({ version: packageJson.version, packages: { '': { version: packageJson.version } } });
     expect(packageJson.type).toBe('module');
     expect(Object.keys(packageJson.exports)).toEqual(['.', './style.css']);
     expect(packageJson.exports['.']).toEqual({ types: './dist/types/index.d.ts', import: './dist/esm/index.mjs' });

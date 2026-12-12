@@ -22,10 +22,7 @@ import { animationRecord, boolean, channel, choice, color, literal, positive, un
 /** 已补齐默认值并通过严格校验的 radar-scan 配置。 */
 export type NormalizedRadarScanAnimationSpec = Readonly<
   Required<Omit<RadarScanAnimationSpec, 'color' | 'gradient'>> &
-    (
-      | { readonly color: Color; readonly gradient?: undefined }
-      | { readonly color?: undefined; readonly gradient: readonly (readonly [offset: number, color: Color])[] }
-    )
+    ({ readonly color: Color; readonly gradient?: never } | { readonly color?: never; readonly gradient: readonly (readonly [offset: number, color: Color])[] })
 >;
 
 /** 严格校验并补齐 radar-scan 配置。 */

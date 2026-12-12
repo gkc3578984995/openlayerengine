@@ -1504,7 +1504,7 @@ function normalizeSelector<T>(selector?: InternalOverlaySelector<T>): InternalOv
     ...(hasOwn(record, 'ids') ? { ids: idArray(record.ids, 'Overlay selector ids') } : {}),
     ...(hasOwn(record, 'module') ? { module: assertId(record.module, 'Overlay selector module') } : {}),
     ...(hasOwn(record, 'visible') ? { visible: booleanValue(record.visible, 'Overlay selector visible') } : {}),
-    ...(predicate === undefined ? {} : { predicate: predicate as InternalOverlaySelector<T>['predicate'] })
+    ...(predicate === undefined ? {} : { predicate: predicate as Required<InternalOverlaySelector<T>>['predicate'] })
   };
 }
 

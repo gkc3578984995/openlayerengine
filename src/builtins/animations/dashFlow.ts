@@ -18,7 +18,7 @@ import type {
   AnimationSlotDefinition,
   AnimationTargetProfile
 } from '../../services/animation/types.js';
-import { animationRecord, arrayValues, channel, finite, optionalColor } from './validation.js';
+import { animationRecord, arrayValues, channel, color, finite } from './validation.js';
 
 const continuousSample = Object.freeze({ finished: false, schedule: Object.freeze({ kind: 'continuous' as const }) });
 
@@ -36,7 +36,7 @@ export const dashFlowAnimationDefinition = Object.freeze({
       channel: channel(record.channel, 'dash-flow', 'Dash-flow channel'),
       speed: finite(record.speed, 24, 'Dash-flow speed'),
       ...(lineDash === undefined ? {} : { lineDash }),
-      ...(record.color === undefined ? {} : { color: optionalColor(record.color, 'Dash-flow color') })
+      ...(record.color === undefined ? {} : { color: color(record.color, '#000000', 'Dash-flow color') })
     };
     return Object.freeze(animation);
   },

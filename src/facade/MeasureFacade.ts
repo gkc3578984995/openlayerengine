@@ -90,15 +90,15 @@ function copyOptions(input: MeasureOptions): InternalMeasureOptions {
   }
   return {
     ...(hasOwn(record, 'type') ? { type: record.type as MeasureOptions['type'] } : { type: undefined as never }),
-    ...(hasOwn(record, 'layerId') ? { layerId: record.layerId as MeasureOptions['layerId'] } : {}),
-    ...(hasOwn(record, 'unit') ? { unit: record.unit as MeasureOptions['unit'] } : {}),
-    ...(hasOwn(record, 'precision') ? { precision: record.precision as MeasureOptions['precision'] } : {}),
-    ...(hasOwn(record, 'formatter') ? { formatter: record.formatter as MeasureOptions['formatter'] } : {}),
-    ...(hasOwn(record, 'line') ? { line: cloneCoreState(record.line) as MeasureOptions['line'] } : {}),
-    ...(hasOwn(record, 'point') ? { point: record.point === false ? false : (cloneCoreState(record.point) as Exclude<MeasureOptions['point'], false>) } : {}),
-    ...(hasOwn(record, 'text') ? { text: cloneCoreState(record.text) as MeasureOptions['text'] } : {}),
-    ...(hasOwn(record, 'showTotal') ? { showTotal: record.showTotal as MeasureOptions['showTotal'] } : {}),
-    ...(hasOwn(record, 'policy') ? { policy: record.policy as MeasureOptions['policy'] } : {})
+    ...(hasOwn(record, 'layerId') ? { layerId: record.layerId as Required<MeasureOptions>['layerId'] } : {}),
+    ...(hasOwn(record, 'unit') ? { unit: record.unit as Required<MeasureOptions>['unit'] } : {}),
+    ...(hasOwn(record, 'precision') ? { precision: record.precision as Required<MeasureOptions>['precision'] } : {}),
+    ...(hasOwn(record, 'formatter') ? { formatter: record.formatter as Required<MeasureOptions>['formatter'] } : {}),
+    ...(hasOwn(record, 'line') ? { line: cloneCoreState(record.line) as Required<MeasureOptions>['line'] } : {}),
+    ...(hasOwn(record, 'point') ? { point: cloneCoreState(record.point) as Required<MeasureOptions>['point'] } : {}),
+    ...(hasOwn(record, 'text') ? { text: cloneCoreState(record.text) as Required<MeasureOptions>['text'] } : {}),
+    ...(hasOwn(record, 'showTotal') ? { showTotal: record.showTotal as Required<MeasureOptions>['showTotal'] } : {}),
+    ...(hasOwn(record, 'policy') ? { policy: record.policy as Required<MeasureOptions>['policy'] } : {})
   };
 }
 

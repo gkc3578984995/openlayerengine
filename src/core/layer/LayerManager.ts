@@ -211,12 +211,13 @@ function normalizeSpec(input: CoreLayerSpec): Readonly<CoreLayerSpec> {
   const kind = ownValue(spec, 'kind');
   if (kind === 'vector') {
     assertFields(spec, vectorFields, 'vector layer');
+    const zIndex = optionalZIndex(spec);
     const result: CoreLayerSpec = {
       kind,
       id: requireId(spec),
       visible: requireBoolean(spec, 'visible'),
       opacity: requireOpacity(spec),
-      ...(optionalZIndex(spec) === undefined ? {} : { zIndex: optionalZIndex(spec) }),
+      ...(zIndex === undefined ? {} : { zIndex }),
       wrapX: requireBoolean(spec, 'wrapX'),
       declutter: requireBoolean(spec, 'declutter')
     };
@@ -231,6 +232,7 @@ function normalizeSpec(input: CoreLayerSpec): Readonly<CoreLayerSpec> {
       ? (source as NativeRef<'source'>)
       : normalizeTilePreset(source, zoomRange);
     if (!isNativeRef(normalizedSource) && sourceOwnership !== 'earth') throw new InvalidArgumentError('Preset tile sources must be Earth-owned');
+    const zIndex = optionalZIndex(spec);
     const result: CoreLayerSpec = {
       kind,
       id: requireId(spec),
@@ -239,7 +241,7 @@ function normalizeSpec(input: CoreLayerSpec): Readonly<CoreLayerSpec> {
       sourceOwnership,
       visible: requireBoolean(spec, 'visible'),
       opacity: requireOpacity(spec),
-      ...(optionalZIndex(spec) === undefined ? {} : { zIndex: optionalZIndex(spec) })
+      ...(zIndex === undefined ? {} : { zIndex })
     };
     return freeze(result);
   }

@@ -216,7 +216,7 @@ export class ElementProtectionService implements ElementProtectionController {
 
   #cancelWake(record: ProtectionRecord): void {
     const wake = record.wake;
-    record.wake = undefined;
+    delete record.wake;
     if (wake !== undefined) this.#attempt(() => wake.cancel(), 'cancel-expiry');
   }
 

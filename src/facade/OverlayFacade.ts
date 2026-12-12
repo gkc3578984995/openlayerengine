@@ -68,16 +68,16 @@ export class OverlayFacade implements OverlayService {
       internal = this.#service.add<T>({
         ...(hasOwn(record, 'id') ? { id: record.id as string } : {}),
         elementRef: reference,
-        ...(hasOwn(record, 'position') ? { position: record.position as OverlaySpec['position'] } : {}),
-        ...(hasOwn(record, 'offset') ? { offset: record.offset as OverlaySpec['offset'] } : {}),
-        ...(hasOwn(record, 'positioning') ? { positioning: record.positioning as OverlaySpec['positioning'] } : {}),
+        ...(hasOwn(record, 'position') ? { position: record.position as Required<OverlaySpec>['position'] } : {}),
+        ...(hasOwn(record, 'offset') ? { offset: record.offset as Required<OverlaySpec>['offset'] } : {}),
+        ...(hasOwn(record, 'positioning') ? { positioning: record.positioning as Required<OverlaySpec>['positioning'] } : {}),
         ...(hasOwn(record, 'stopEvent') ? { stopEvent: record.stopEvent as boolean } : {}),
         ...(hasOwn(record, 'insertFirst') ? { insertFirst: record.insertFirst as boolean } : {}),
-        ...(hasOwn(record, 'autoPan') ? { autoPan: record.autoPan as OverlaySpec['autoPan'] } : {}),
+        ...(hasOwn(record, 'autoPan') ? { autoPan: record.autoPan as Required<OverlaySpec>['autoPan'] } : {}),
         ...(hasOwn(record, 'className') ? { className: record.className as string } : {}),
         ...(hasOwn(record, 'module') ? { module: record.module as string } : {}),
         ...(hasOwn(record, 'data') ? { data: record.data as T } : {}),
-        ownership: hasOwn(record, 'ownership') ? (record.ownership as OverlaySpec['ownership']) : 'external'
+        ownership: hasOwn(record, 'ownership') ? (record.ownership as Required<OverlaySpec>['ownership']) : 'external'
       });
       this.#refs.commitProvisional('element', reference);
       return this.#wrap(internal);
@@ -163,15 +163,15 @@ export class OverlayFacade implements OverlayService {
         type,
         items: type === 'list' ? (content as readonly DescriptorListItem[]) : [],
         position: record.position as DescriptorSpec['position'],
-        ...(hasOwn(record, 'offset') ? { offset: record.offset as DescriptorSpec['offset'] } : {}),
+        ...(hasOwn(record, 'offset') ? { offset: record.offset as Required<DescriptorSpec>['offset'] } : {}),
         close: view.close,
-        ...(hasOwn(record, 'closeAction') ? { closeAction: record.closeAction as DescriptorSpec['closeAction'] } : {}),
+        ...(hasOwn(record, 'closeAction') ? { closeAction: record.closeAction as Required<DescriptorSpec>['closeAction'] } : {}),
         ...(onClose === undefined ? {} : { onClose: (event) => onClose(this.#toDescriptorEvent(event)) }),
         ...(onItemClick === undefined ? {} : { onItemClick: (event) => onItemClick(this.#toDescriptorEvent(event)) }),
         ...(hasOwn(record, 'draggable') ? { draggable: record.draggable as boolean } : {}),
         ...(hasOwn(record, 'fixedLine') ? { fixedLine: record.fixedLine as boolean } : {}),
         ...(hasOwn(record, 'fixedLineColor') ? { fixedLineColor: record.fixedLineColor as string } : {}),
-        ...(hasOwn(record, 'fixedMode') ? { fixedMode: record.fixedMode as DescriptorSpec['fixedMode'] } : {}),
+        ...(hasOwn(record, 'fixedMode') ? { fixedMode: record.fixedMode as Required<DescriptorSpec>['fixedMode'] } : {}),
         ...(hasOwn(record, 'data') ? { data: record.data as T } : {})
       });
       this.#refs.commitProvisional('element', reference);
@@ -304,10 +304,10 @@ export class OverlayFacade implements OverlayService {
       ...(hasOwn(record, 'content')
         ? { type: afterView.type, items: afterView.type === 'list' ? (afterView.content as readonly DescriptorListItem[]) : [] }
         : {}),
-      ...(hasOwn(record, 'position') ? { position: record.position as DescriptorPatch['position'] } : {}),
-      ...(hasOwn(record, 'offset') ? { offset: record.offset as DescriptorPatch['offset'] } : {}),
+      ...(hasOwn(record, 'position') ? { position: record.position as Required<DescriptorPatch>['position'] } : {}),
+      ...(hasOwn(record, 'offset') ? { offset: record.offset as Required<DescriptorPatch>['offset'] } : {}),
       ...(hasOwn(record, 'close') ? { close: afterView.close } : {}),
-      ...(hasOwn(record, 'closeAction') ? { closeAction: record.closeAction as DescriptorPatch['closeAction'] } : {}),
+      ...(hasOwn(record, 'closeAction') ? { closeAction: record.closeAction as Required<DescriptorPatch>['closeAction'] } : {}),
       ...(hasOwn(record, 'onClose')
         ? {
             onClose:
@@ -327,7 +327,7 @@ export class OverlayFacade implements OverlayService {
       ...(hasOwn(record, 'draggable') ? { draggable: record.draggable as boolean } : {}),
       ...(hasOwn(record, 'fixedLine') ? { fixedLine: record.fixedLine as boolean } : {}),
       ...(hasOwn(record, 'fixedLineColor') ? { fixedLineColor: record.fixedLineColor as string } : {}),
-      ...(hasOwn(record, 'fixedMode') ? { fixedMode: record.fixedMode as DescriptorPatch['fixedMode'] } : {}),
+      ...(hasOwn(record, 'fixedMode') ? { fixedMode: record.fixedMode as Required<DescriptorPatch>['fixedMode'] } : {}),
       ...(hasOwn(record, 'data') ? { data: record.data as T } : {})
     };
     if (!domChanged) {
@@ -406,11 +406,11 @@ export class OverlayFacade implements OverlayService {
     }
     const mapped: InternalOverlayPatch<T> = {
       ...(hasOwn(record, 'position') ? { position: record.position as OverlayPatch['position'] } : {}),
-      ...(hasOwn(record, 'offset') ? { offset: record.offset as OverlayPatch['offset'] } : {}),
-      ...(hasOwn(record, 'positioning') ? { positioning: record.positioning as OverlayPatch['positioning'] } : {}),
+      ...(hasOwn(record, 'offset') ? { offset: record.offset as Required<OverlayPatch>['offset'] } : {}),
+      ...(hasOwn(record, 'positioning') ? { positioning: record.positioning as Required<OverlayPatch>['positioning'] } : {}),
       ...(hasOwn(record, 'visible') ? { visible: record.visible as boolean } : {}),
       ...(hasOwn(record, 'data') ? { data: record.data as T } : {}),
-      ...(hasOwn(record, 'ownership') ? { ownership: record.ownership as OverlayPatch['ownership'] } : {})
+      ...(hasOwn(record, 'ownership') ? { ownership: record.ownership as Required<OverlayPatch>['ownership'] } : {})
     };
     if (!hasOwn(record, 'element')) {
       internal.update(mapped);

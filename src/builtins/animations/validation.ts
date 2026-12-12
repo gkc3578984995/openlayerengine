@@ -98,10 +98,6 @@ export function color(value: unknown, fallback: Color, label: string): Color {
   throw new InvalidArgumentError(`${label} must be a non-empty color string or an RGB/RGBA tuple with RGB in 0..255 and alpha in 0..1`);
 }
 
-export function optionalColor(value: unknown, label: string): Color | undefined {
-  return value === undefined ? undefined : color(value, '#000000', label);
-}
-
 export function copyColor(value: Color): Color {
   return typeof value === 'string' ? value : ([...arrayValues(value, 'Color')] as Color);
 }

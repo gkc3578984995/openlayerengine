@@ -188,7 +188,7 @@ export function shiftCoordinateToNearestWorld(reference: Coordinate, coordinate:
  */
 export function shiftCoordinatesToViewWorld(coordinates: readonly Coordinate[], context: ViewWorldContext): readonly Coordinate[] {
   const world = horizontalWorldFromExtent(context.extent, true);
-  return prepareWorldEdit(coordinates, { world, referenceX: context.viewCenterX }).controlPoints;
+  return prepareWorldEdit(coordinates, { ...(world === undefined ? {} : { world }), referenceX: context.viewCenterX }).controlPoints;
 }
 
 /**

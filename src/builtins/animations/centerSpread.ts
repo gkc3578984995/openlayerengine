@@ -28,10 +28,7 @@ import { animationRecord, boolean, channel, color, integerRange, literal, nonNeg
 /** 已补齐默认值并通过严格校验的 center-spread 配置。 */
 export type NormalizedCenterSpreadAnimationSpec = Readonly<
   Required<Omit<CenterSpreadAnimationSpec, 'color' | 'gradient'>> &
-    (
-      | { readonly color: Color; readonly gradient?: undefined }
-      | { readonly color?: undefined; readonly gradient: readonly (readonly [offset: number, color: Color])[] }
-    )
+    ({ readonly color: Color; readonly gradient?: never } | { readonly color?: never; readonly gradient: readonly (readonly [offset: number, color: Color])[] })
 >;
 
 /** 严格校验并补齐 center-spread 配置。 */
