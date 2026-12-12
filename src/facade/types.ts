@@ -67,12 +67,22 @@ export interface TileLayerCommonSpec {
   opacity?: number;
   /** 图层层级；数值越大越靠上。 */
   zIndex?: number;
+  /** 视图缩放必须大于此值才显示图层。省略表示没有下界。 */
+  minZoom?: number;
+  /** 视图缩放不超过此值时显示图层。省略表示没有上界。 */
+  maxZoom?: number;
 }
 
 /** 瓦片图层创建配置。不同预设只接受对应的数据源参数。 */
 export type TileLayerSpec = TileLayerCommonSpec &
   (
     | {
+        /** 分段配置只适用于 XYZ 分段模式。 */
+        bands?: never;
+        /** 请求参数只适用于分块 WMS 预设。 */
+        params?: never;
+        /** 服务端类型只适用于分块 WMS 预设。 */
+        serverType?: never;
         /** 使用 OpenStreetMap 默认数据源。 */
         preset: 'osm';
         /** OSM 预设不接受自定义请求地址。 */
@@ -89,6 +99,12 @@ export type TileLayerSpec = TileLayerCommonSpec &
         attributions?: never;
       }
     | {
+        /** 分段配置只适用于 XYZ 分段模式。 */
+        bands?: never;
+        /** 请求参数只适用于分块 WMS 预设。 */
+        params?: never;
+        /** 服务端类型只适用于分块 WMS 预设。 */
+        serverType?: never;
         /** 使用标准 XYZ 地址模板。 */
         preset: 'xyz';
         /** 支持 `{z}`、`{x}` 和 `{y}` 占位符的请求地址。 */
@@ -105,6 +121,12 @@ export type TileLayerSpec = TileLayerCommonSpec &
         attributions?: string | readonly string[];
       }
     | {
+        /** 分段配置只适用于 XYZ 分段模式。 */
+        bands?: never;
+        /** 请求参数只适用于分块 WMS 预设。 */
+        params?: never;
+        /** 服务端类型只适用于分块 WMS 预设。 */
+        serverType?: never;
         /** 使用自定义 XYZ 地址函数。 */
         preset: 'xyz';
         /** 地址函数模式不接受固定请求地址。 */
@@ -121,6 +143,12 @@ export type TileLayerSpec = TileLayerCommonSpec &
         attributions?: string | readonly string[];
       }
     | {
+        /** 分段配置只适用于 XYZ 分段模式。 */
+        bands?: never;
+        /** 请求参数只适用于分块 WMS 预设。 */
+        params?: never;
+        /** 服务端类型只适用于分块 WMS 预设。 */
+        serverType?: never;
         /** 使用紧凑目录结构的本地 XYZ 瓦片。 */
         preset: 'compact-xyz';
         /** 本地瓦片目录的根地址。 */
@@ -137,6 +165,12 @@ export type TileLayerSpec = TileLayerCommonSpec &
         attributions?: never;
       }
     | {
+        /** 分段配置只适用于 XYZ 分段模式。 */
+        bands?: never;
+        /** 请求参数只适用于分块 WMS 预设。 */
+        params?: never;
+        /** 服务端类型只适用于分块 WMS 预设。 */
+        serverType?: never;
         /** 原生数据源模式不接受预设。 */
         preset?: never;
         /** 调用方创建的 OpenLayers TileSource。 */
@@ -151,6 +185,62 @@ export type TileLayerSpec = TileLayerCommonSpec &
         baseUrl?: never;
         /** 版权信息应直接配置在原生数据源上。 */
         attributions?: never;
+      }
+    | {
+        /** 按视图缩放选择某一段的 XYZ 影像。 */
+        preset: 'xyz';
+        /** 各段依缩放范围升序排列，允许留空档。版权信息随当前分段显示。 */
+        bands: readonly {
+          /** 当前分段的 XYZ 地址模板。 */
+          readonly url: string;
+          /** 视图缩放下界，不包含端点。 */
+          readonly minZoom?: number;
+          /** 视图缩放上界，包含端点。 */
+          readonly maxZoom?: number;
+          /** 当前分段的数据来源署名。 */
+          readonly attributions?: string | readonly string[];
+        }[];
+        /** 地址由当前预设或数据源提供。 */
+        url?: never;
+        /** 此分支使用固定来源，地址函数仅适用于 XYZ 回调模式。 */
+        tileUrlFunction?: never;
+        /** 根地址只适用于紧凑目录预设。 */
+        baseUrl?: never;
+        /** 当前预设由 Earth 创建数据源。 */
+        source?: never;
+        /** 预设资源的所有权由 Earth 管理。 */
+        ownership?: never;
+        /** 分段各自提供版权信息。 */
+        attributions?: never;
+        /** 请求参数只适用于分块 WMS 预设。 */
+        params?: never;
+        /** 服务端类型只适用于分块 WMS 预设。 */
+        serverType?: never;
+      }
+    | {
+        /** 按瓦片请求 WMS 服务。 */
+        preset: 'tile-wms';
+        /** WMS 服务地址。 */
+        url: string;
+        /** 请求参数。LAYERS 是服务发布的图层名，多个名称用逗号分隔。 */
+        params: Readonly<Record<string, string | number | boolean>> & {
+          /** WMS 服务发布的图层名。 */
+          readonly LAYERS: string;
+        };
+        /** 高像素密度渲染所用的 WMS 服务端类型。 */
+        serverType?: 'geoserver' | 'mapserver' | 'carmentaserver' | 'qgis';
+        /** 一个或多个数据来源的版权信息。 */
+        attributions?: string | readonly string[];
+        /** 分段配置只适用于 XYZ 分段模式。 */
+        bands?: never;
+        /** 此分支使用固定来源，地址函数仅适用于 XYZ 回调模式。 */
+        tileUrlFunction?: never;
+        /** 根地址只适用于紧凑目录预设。 */
+        baseUrl?: never;
+        /** 当前预设由 Earth 创建数据源。 */
+        source?: never;
+        /** 预设资源的所有权由 Earth 管理。 */
+        ownership?: never;
       }
   );
 
@@ -402,14 +492,14 @@ export interface ElementService {
 /** 创建、查询和管理当前 Earth 图层的公开服务。 */
 export interface LayerService {
   /**
-   * 创建图层。
+   * 创建图层。分段 XYZ 共用一个 ID 和句柄，每次缩放只显示匹配的分段。
    *
    * @param spec 图层类型、数据源和展示配置。
    * @returns 新创建的图层句柄。
    *
    * @example
    * ```ts
-   * const layer = earth.layers.add({ kind: 'vector', id: 'business' });
+   * const layer = earth.layers.add({ kind: 'tile', preset: 'osm', maxZoom: 10 });
    * ```
    */
   add(spec: PublicLayerSpec): Layer;

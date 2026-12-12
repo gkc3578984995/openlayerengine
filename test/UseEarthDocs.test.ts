@@ -153,7 +153,7 @@ describe('2.0 快速上手文档', () => {
   it('通过 LayerService 创建部署期配置的底图', async () => {
     const mapSources = await readFile('website/src/config/mapSources.ts', 'utf8');
 
-    expect(mapSources).toContain('export const createConfiguredLayer = (earth: Earth, name: MapSourceName): Layer =>');
+    expect(mapSources).toContain('export const createConfiguredLayer');
     expect(mapSources).toContain('return earth.layers.add({');
     expect(mapSources).toContain("kind: 'tile'");
     expect(mapSources).toContain("preset: 'xyz'");

@@ -320,15 +320,16 @@ const useEarthOverloadRows = [
       <section id="map-source" class="doc-prose">
         <h2 class="doc-h2">配置底图</h2>
         <p>
-          业务项目可以直接调用 <ApiReference kind="method" to="#api-method-layers-add">earth.layers.add()</ApiReference> 创建 OSM、XYZ、紧凑 XYZ 或原生
-          OpenLayers 图层，并取得 <ApiReference kind="type" to="#api-type-layer">Layer</ApiReference> 句柄。最短的公共 API 写法如下：
+          业务项目可以调用 <ApiReference kind="method" to="#api-method-layers-add">earth.layers.add()</ApiReference> 创建 OSM、XYZ、紧凑 XYZ、分块 WMS
+          或接入原生 OpenLayers 图层，并取得 <ApiReference kind="type" to="#api-type-layer">Layer</ApiReference> 句柄。
         </p>
         <CodeBlock :code="publicBaseLayerCode" lang="typescript" />
         <el-alert class="doc-prose__alert" type="info" :closable="false" show-icon title="文档站的地图源可在部署时替换">
           <p>
             上方运行示例通过站点内部的 <code>createConfiguredLayer()</code> 读取构建产物根目录的
             <code>/map-sources.json</code>，因此示例源码不写死瓦片服务地址。替换服务时必须同步填写对应的 <code>attributions</code> 版权信息。
-            这是文档站部署约定，不是引擎的公共 API。
+            <router-link to="/components/core/layers#example-tile-zoom">按缩放切换影像</router-link>示例在 10 级及以下使用 <code>vector.urlTemplate</code>，在
+            (10, 20] 使用 <code>satellite.urlTemplate</code>。每段沿用对应的署名，整组共用一个透明度。
           </p>
         </el-alert>
         <CodeBlock :code="deploymentSourceCode" lang="json" />

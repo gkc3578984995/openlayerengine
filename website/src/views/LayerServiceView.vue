@@ -10,10 +10,16 @@ import LayerKindsDemo from '../examples/LayerKindsDemo.vue';
 import layerKindsSource from '../examples/LayerKindsDemo.vue?raw';
 import LayerServiceDemo from '../examples/LayerServiceDemo.vue';
 import layerServiceSource from '../examples/LayerServiceDemo.vue?raw';
+import TileZoomDemo from '../examples/TileZoomDemo.vue';
+import tileZoomSource from '../examples/TileZoomDemo.vue?raw';
+import TileWmsDemo from '../examples/TileWmsDemo.vue';
+import tileWmsSource from '../examples/TileWmsDemo.vue?raw';
 import { extractExampleSnippet } from '../utils/exampleSource';
 
 const layerServiceSnippet = extractExampleSnippet(layerServiceSource, 'layer-lifecycle');
 const layerKindsSnippet = extractExampleSnippet(layerKindsSource, 'layer-kinds');
+const tileZoomSnippet = extractExampleSnippet(tileZoomSource, 'tile-zoom');
+const tileWmsSnippet = extractExampleSnippet(tileWmsSource, 'tile-wms');
 const layerServiceDemoRef = ref<InstanceType<typeof LayerServiceDemo> | null>(null);
 const layerKindsDemoRef = ref<InstanceType<typeof LayerKindsDemo> | null>(null);
 const resetLayerServiceDemo = () => layerServiceDemoRef.value?.reset();
@@ -26,8 +32,10 @@ const activeSpec = ref('vector');
 const anchors = [
   { id: 'overview', label: '图层模型' },
   { id: 'layer-specs', label: '创建配置' },
-  { id: 'example-layer-management', label: '图层管理' },
-  { id: 'example-layer-kinds', label: '三类图层与所有权' },
+  { id: 'example-tile-zoom', label: '按缩放切换影像' },
+  { id: 'example-tile-wms', label: '创建分块 WMS 图层' },
+  { id: 'example-layer-management', label: '创建、查询与更新图层' },
+  { id: 'example-layer-kinds', label: 'Vector、Tile、Native 与所有权' },
   {
     id: 'api',
     label: 'Layers API',
@@ -56,7 +64,7 @@ const serviceRows = [
     name: 'add',
     params: 'spec: PublicLayerSpec',
     returns: 'Layer',
-    desc: '创建矢量、瓦片或原生图层，ID 不可重复'
+    desc: '按配置创建图层。分段 XYZ 共用一个 ID 和句柄，非法创建参数抛出 InvalidArgumentError'
   },
   {
     anchor: 'api-method-get',
@@ -72,7 +80,7 @@ const serviceRows = [
     name: 'query',
     params: 'kind?: LayerKind',
     returns: 'readonly Layer[]',
-    desc: '按注册顺序查询；省略 kind 时返回全部图层'
+    desc: '按注册顺序查询。省略 kind 时返回全部图层，分段影像作为一个 tile 图层返回'
   },
   {
     anchor: 'api-method-remove',
@@ -119,7 +127,7 @@ const layerProperties = [
     href: '/api/types#api-type-layer-property-visible',
     name: 'visible',
     type: 'boolean',
-    desc: '当前显隐状态'
+    desc: '图层的业务显隐开关。设为 true 时仍受视图缩放范围约束'
   },
   {
     anchor: 'api-property-opacity',
@@ -140,7 +148,7 @@ const layerProperties = [
     href: '/api/types#api-type-layer-property-ol-layer',
     name: 'olLayer',
     type: 'BaseLayer',
-    desc: 'OpenLayers 外部对象；面向高级集成'
+    desc: '供 OpenLayers 集成使用的根图层。分段 XYZ 返回稳定的 LayerGroup'
   }
 ];
 
@@ -151,7 +159,7 @@ const layerMethods = [
     name: 'update',
     params: 'patch: LayerPatch',
     returns: 'void',
-    desc: '原子更新显隐、透明度或层级'
+    desc: '原子更新显隐、透明度或层级。分段影像的所有子层共同生效，缩放范围在创建时指定'
   },
   {
     anchor: 'api-method-layer-show',
@@ -159,7 +167,7 @@ const layerMethods = [
     name: 'show',
     params: '—',
     returns: 'void',
-    desc: '把 visible 更新为 true'
+    desc: '打开显隐开关，按当前视图缩放选择可见影像'
   },
   {
     anchor: 'api-method-layer-hide',
@@ -167,7 +175,7 @@ const layerMethods = [
     name: 'hide',
     params: '—',
     returns: 'void',
-    desc: '把 visible 更新为 false'
+    desc: '隐藏整层，包括该层的所有影像分段'
   },
   {
     anchor: 'api-method-layer-remove',
@@ -189,25 +197,57 @@ const vectorCode = `const business = earth.layers.add({
   declutter: false
 });`;
 
-const tileCode = `const base = earth.layers.add({
-  kind: 'tile',
-  preset: 'osm'
-});
-
-const xyz = earth.layers.add({
+const tileCode = `const imagery = earth.layers.add({
   kind: 'tile',
   preset: 'xyz',
-  url: 'https://example.com/{z}/{x}/{y}.png',
-  attributions: '© 数据提供方'
+  bands: [
+    { maxZoom: 10, url: '/tiles/overview/{z}/{x}/{y}.jpg' },
+    { minZoom: 10, maxZoom: 20, url: '/tiles/detail/{z}/{x}/{y}.jpg' }
+  ]
+});
+imagery.update({ opacity: 0.8 });`;
+
+const wmsCode = `earth.layers.add({
+  kind: 'tile',
+  preset: 'tile-wms',
+  url: '/maps/wms',
+  params: { LAYERS: 'basemap:roads', TILED: true },
+  serverType: 'geoserver'
 });`;
 
-const nativeCode = `import TileLayer from 'ol/layer/Tile.js';
+const wmtsCode = `import WMTSCapabilities from 'ol/format/WMTSCapabilities.js';
+import WMTS, { optionsFromCapabilities } from 'ol/source/WMTS.js';
 
-const native = earth.layers.add({
+const response = await fetch('/maps/wmts?SERVICE=WMTS&REQUEST=GetCapabilities');
+if (!response.ok) throw new Error('读取 WMTS 服务描述失败');
+const capabilities = new WMTSCapabilities().read(await response.text());
+const options = optionsFromCapabilities(capabilities, {
+  layer: 'imagery',
+  matrixSet: 'EPSG:3857'
+});
+if (!options) throw new Error('找不到指定的 WMTS 图层');
+earth.layers.add({ kind: 'tile', source: new WMTS(options), ownership: 'earth' });`;
+
+const nativeCode = `import MVT from 'ol/format/MVT.js';
+import VectorTileLayer from 'ol/layer/VectorTile.js';
+import VectorTileSource from 'ol/source/VectorTile.js';
+
+const source = new VectorTileSource({
+  format: new MVT(),
+  url: '/points/{z}/{x}/{y}',
+  maxZoom: 14
+});
+const handle = earth.layers.add({
   kind: 'native',
-  layer: new TileLayer(),
-  ownership: 'external'
-});`;
+  layer: new VectorTileLayer({ source, maxZoom: 18 }),
+  ownership: 'earth'
+});
+
+// 页面退出时移除注册的 Layer，并释放调用方创建的 Source。
+function disposePoints() {
+  handle.remove();
+  source.dispose();
+}`;
 </script>
 
 <template>
@@ -252,16 +292,80 @@ const native = earth.layers.add({
           </el-tab-pane>
           <el-tab-pane label="Tile" name="tile">
             <p>
-              <ApiReference kind="type" to="/api/types#api-type-tile-layer-spec">TileLayerSpec</ApiReference> 支持 OSM、XYZ、compact-xyz 与原生 TileSource
-              分支。
+              <ApiReference kind="type" to="#api-type-tile-layer-spec">TileLayerSpec</ApiReference> 支持 OSM、XYZ、compact-xyz、tile-wms 和原生瓦片数据源。 XYZ
+              的 <ApiReference kind="property" to="#api-type-tile-layer-spec-variant-2-property-url">url</ApiReference>、
+              <ApiReference kind="property" to="#api-type-tile-layer-spec-variant-3-property-tile-url-function">tileUrlFunction</ApiReference>、
+              <ApiReference kind="property" to="#api-type-tile-layer-spec-variant-6-property-bands">bands</ApiReference>
+              三选一。分段时在各段填写地址、缩放范围和可选署名。
             </p>
             <CodeBlock :code="tileCode" lang="ts" />
           </el-tab-pane>
+          <el-tab-pane label="分块 WMS" name="wms">
+            <p>
+              <code>tile-wms</code> 接收服务地址和
+              <ApiReference kind="property" to="#api-type-tile-layer-spec-variant-7-property-params">params</ApiReference>， 其中
+              <code>LAYERS</code> 是服务发布的图层名。其余请求参数可使用字符串、布尔值或有限数。可选
+              <ApiReference kind="property" to="#api-type-tile-layer-spec-variant-7-property-server-type">serverType</ApiReference>
+              支持 geoserver、mapserver、qgis 和 carmentaserver。可用
+              <ApiReference kind="property" to="#api-type-tile-layer-spec-variant-7-property-attributions">attributions</ApiReference> 标注数据来源。
+            </p>
+            <CodeBlock :code="wmsCode" lang="ts" />
+          </el-tab-pane>
+          <el-tab-pane label="WMTS 数据源" name="wmts">
+            <p>
+              按服务描述选择图层和瓦片矩阵集，将创建好的 OpenLayers <code>WMTS</code> 实例传给
+              <ApiReference kind="property" to="#api-type-tile-layer-spec-variant-5-property-source">source</ApiReference>。示例将数据源的释放交给 Earth。
+            </p>
+            <CodeBlock :code="wmtsCode" lang="ts" />
+          </el-tab-pane>
           <el-tab-pane label="Native" name="native">
-            <p><ApiReference kind="type" to="/api/types#api-type-native-layer-spec">NativeLayerSpec</ApiReference> 接入调用方已有的 OpenLayers 图层。</p>
+            <p>
+              <ApiReference kind="type" to="#api-type-native-layer-spec">NativeLayerSpec</ApiReference> 的
+              <ApiReference kind="property" to="#api-type-native-layer-spec-property-layer">layer</ApiReference> 接收完整的原生图层。本例用 MVT
+              解码矢量瓦片，数据源最高请求 14 级，图层在视图超过 18 级时隐藏。将地址替换为你自己的 MVT 服务即可。
+            </p>
             <CodeBlock :code="nativeCode" lang="ts" />
+            <p>打印时遵循<router-link to="/components/services/print#native-layer-printing">原生图层的打印约定</router-link>。</p>
           </el-tab-pane>
         </el-tabs>
+      </section>
+
+      <section id="example-tile-zoom" class="doc-prose">
+        <ExampleBlock title="按缩放切换影像" :source="tileZoomSource" :snippet="tileZoomSnippet">
+          <template #description>
+            <p>
+              所有瓦片图层的 <ApiReference kind="property" to="#api-type-tile-layer-common-spec-property-min-zoom">minZoom</ApiReference> 为开下界，
+              <ApiReference kind="property" to="#api-type-tile-layer-common-spec-property-max-zoom">maxZoom</ApiReference> 为闭上界。
+              省略任一端表示该方向无限制，省略两端表示所有可达级别。点击 10 和 10.1 可观察连续视图缩放跨过边界时的变化。
+            </p>
+            <p>
+              独立调用 <ApiReference kind="method" to="#api-method-add">add</ApiReference> 时，范围重叠的图层按层级和透明度叠加。 同一组
+              <ApiReference kind="property" to="#api-type-tile-layer-spec-variant-6-property-bands">bands</ApiReference>
+              按缩放升序排列，允许空档，空档内显示下方图层或地图背景。 父层范围与每段取交集；空数组、乱序、重叠或与父层完全错开的分段会在创建时抛出
+              <ApiReference kind="type" to="/api/types#api-type-invalid-argument-error">InvalidArgumentError</ApiReference>。
+              显式端点须为有限数，下界须小于上界。
+            </p>
+            <p>
+              <ApiReference kind="property" to="#api-property-visible">visible</ApiReference> 表示显隐开关。
+              <ApiReference kind="method" to="#api-method-layer-hide">hide</ApiReference> 隐藏整张底图，
+              <ApiReference kind="method" to="#api-method-layer-show">show</ApiReference> 恢复范围判定。
+              <ApiReference kind="method" to="#api-method-layer-remove">remove</ApiReference> 一次移除整组。
+            </p>
+          </template>
+          <template #preview><TileZoomDemo /></template>
+        </ExampleBlock>
+      </section>
+
+      <section id="example-tile-wms" class="doc-prose">
+        <ExampleBlock title="创建分块 WMS 图层" :source="tileWmsSource" :snippet="tileWmsSnippet">
+          <template #description>
+            <p>
+              示例通过 <ApiReference kind="method" to="#api-method-add">add</ApiReference> 创建分块 WMS 图层，由站内固定瓦片响应 GetMap 请求。
+              业务中请填写实际的服务地址和图层名。跨域部署时，服务需要允许浏览器的 CORS 请求。
+            </p>
+          </template>
+          <template #preview><TileWmsDemo /></template>
+        </ExampleBlock>
       </section>
 
       <section id="example-layer-management" class="doc-prose">
@@ -352,10 +456,11 @@ const native = earth.layers.add({
         <el-descriptions :column="1" border>
           <el-descriptions-item label="external">默认值。Earth 移除或销毁时只解绑原生图层/数据源，不 dispose 调用方资源。</el-descriptions-item>
           <el-descriptions-item label="earth">资源成功交接后由 Earth 持有，在移除或销毁时负责 dispose。</el-descriptions-item>
-          <el-descriptions-item label="preset">OSM、XYZ、compact-xyz 与引擎创建的 VectorSource 固定由 Earth 管理。</el-descriptions-item>
+          <el-descriptions-item label="preset">Earth 管理 OSM、XYZ（含各分段）、compact-xyz、tile-wms 和引擎创建的 VectorSource。</el-descriptions-item>
         </el-descriptions>
         <p>
-          Native 图层初次挂载时会捕获展示状态；之后直接修改 <code>olLayer</code> 不会反向写入
+          native 使用 earth 所有权时，Earth 释放传入的 Layer，调用方负责自己创建的 Source。Native 图层初次挂载时会捕获展示状态；之后直接修改
+          <ApiReference kind="property" to="#api-property-ol-layer">olLayer</ApiReference> 不会反向写入
           <ApiReference kind="property" to="#api-property-state">Layer.state</ApiReference>。需要持久变更时调用
           <ApiReference kind="method" to="#api-method-layer-update">Layer.update</ApiReference>。
         </p>

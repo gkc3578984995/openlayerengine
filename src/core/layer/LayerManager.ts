@@ -3,10 +3,10 @@ import type { ElementStore } from '../element/ElementStore.js';
 import { InvalidArgumentError, ObjectDisposedError } from '../errors.js';
 import { isNativeRef, type NativeRef } from '../native/types.js';
 import type { LayerPort } from '../ports/LayerPort.js';
-import type { CoreLayerSpec, CoreLayerState, LayerPatch, LayerPresentation, TileSourcePresetState } from './types.js';
+import type { CoreLayerSpec, CoreLayerState, LayerPatch, LayerPresentation, TileSourcePresetState, TileZoomRange, XyzTileBand } from './types.js';
 
 const vectorFields = new Set(['kind', 'id', 'visible', 'opacity', 'zIndex', 'wrapX', 'declutter']);
-const tileFields = new Set(['kind', 'id', 'source', 'sourceOwnership', 'visible', 'opacity', 'zIndex']);
+const tileFields = new Set(['kind', 'id', 'source', 'sourceOwnership', 'visible', 'opacity', 'zIndex', 'minZoom', 'maxZoom']);
 const nativeFields = new Set(['kind', 'id', 'ref', 'ownership']);
 const patchFields = new Set(['visible', 'opacity', 'zIndex']);
 
@@ -226,14 +226,16 @@ function normalizeSpec(input: CoreLayerSpec): Readonly<CoreLayerSpec> {
     assertFields(spec, tileFields, 'tile layer');
     const source = ownValue(spec, 'source');
     const sourceOwnership = requireOwnership(spec, 'sourceOwnership');
+    const zoomRange = normalizeTileZoomRange(spec);
     const normalizedSource: Extract<CoreLayerSpec, { kind: 'tile' }>['source'] = isNativeRef(source)
       ? (source as NativeRef<'source'>)
-      : normalizePreset(source);
+      : normalizeTilePreset(source, zoomRange);
     if (!isNativeRef(normalizedSource) && sourceOwnership !== 'earth') throw new InvalidArgumentError('Preset tile sources must be Earth-owned');
     const result: CoreLayerSpec = {
       kind,
       id: requireId(spec),
       source: normalizedSource,
+      ...zoomRange,
       sourceOwnership,
       visible: requireBoolean(spec, 'visible'),
       opacity: requireOpacity(spec),
@@ -251,7 +253,24 @@ function normalizeSpec(input: CoreLayerSpec): Readonly<CoreLayerSpec> {
   throw new InvalidArgumentError('Unknown layer kind');
 }
 
-function normalizePreset(value: unknown): TileSourcePresetState {
+/** 统一校验公共创建配置与 Core 快照的视图范围。 */
+export function normalizeTileZoomRange(record: Record<PropertyKey, unknown>, label = 'Tile layer'): TileZoomRange {
+  const endpoint = (key: 'minZoom' | 'maxZoom'): number | undefined => {
+    if (!hasOwn(record, key)) return undefined;
+    const value = record[key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) throw new InvalidArgumentError(`${label}.${key} must be finite`);
+    return value;
+  };
+  const minZoom = endpoint('minZoom');
+  const maxZoom = endpoint('maxZoom');
+  if (minZoom !== undefined && maxZoom !== undefined && minZoom >= maxZoom) {
+    throw new InvalidArgumentError(`${label}.minZoom must be less than maxZoom`);
+  }
+  return { ...(minZoom === undefined ? {} : { minZoom }), ...(maxZoom === undefined ? {} : { maxZoom }) };
+}
+
+/** 校验并隔离纯数据瓦片预设。 */
+export function normalizeTilePreset(value: unknown, range: TileZoomRange): TileSourcePresetState {
   const preset = clonePlainRecord(value, 'Tile source preset');
   const kind = ownValue(preset, 'preset');
   if (kind === 'osm') {
@@ -259,16 +278,71 @@ function normalizePreset(value: unknown): TileSourcePresetState {
     return freeze({ preset: kind });
   }
   if (kind === 'xyz') {
+    if (hasOwn(preset, 'bands')) {
+      assertFields(preset, new Set(['preset', 'bands']), 'XYZ bands preset');
+      return freeze({ preset: kind, bands: normalizeBands(preset.bands, range) });
+    }
     assertFields(preset, new Set(['preset', 'url', 'attributions']), 'XYZ preset');
     const url = requireNonEmptyString(ownValue(preset, 'url'), 'XYZ URL');
     const attributions = optionalAttributions(preset);
     return freeze({ preset: kind, url, ...(attributions === undefined ? {} : { attributions }) });
+  }
+  if (kind === 'tile-wms') {
+    assertFields(preset, new Set(['preset', 'url', 'params', 'serverType', 'attributions']), 'tile-wms preset');
+    const url = requireNonEmptyString(ownValue(preset, 'url'), 'WMS URL');
+    const input = clonePlainRecord(ownValue(preset, 'params'), 'WMS params');
+    const layers = requireNonEmptyString(ownValue(input, 'LAYERS'), 'WMS params.LAYERS');
+    const params: Record<string, string | number | boolean> & { LAYERS: string } = { LAYERS: layers };
+    for (const key of Object.getOwnPropertyNames(input)) {
+      const item = input[key];
+      if (typeof item !== 'string' && typeof item !== 'boolean' && !(typeof item === 'number' && Number.isFinite(item))) {
+        throw new InvalidArgumentError(`WMS params.${key} must be a string, boolean or finite number`);
+      }
+      Object.defineProperty(params, key, { value: item, enumerable: true, configurable: true });
+    }
+    const serverType = hasOwn(preset, 'serverType') ? requireWmsServerType(preset.serverType) : undefined;
+    const attributions = optionalAttributions(preset);
+    return freeze({
+      preset: kind,
+      url,
+      params,
+      ...(serverType === undefined ? {} : { serverType }),
+      ...(attributions === undefined ? {} : { attributions })
+    });
   }
   if (kind === 'compact-xyz') {
     assertFields(preset, new Set(['preset', 'baseUrl']), 'compact-xyz preset');
     return freeze({ preset: kind, baseUrl: requireNonEmptyString(ownValue(preset, 'baseUrl'), 'Compact base URL') });
   }
   throw new InvalidArgumentError('Unknown tile source preset');
+}
+
+function requireWmsServerType(value: unknown) {
+  if (value === 'geoserver' || value === 'mapserver' || value === 'carmentaserver' || value === 'qgis') return value;
+  throw new InvalidArgumentError('Unsupported WMS serverType');
+}
+
+function normalizeBands(value: unknown, group: TileZoomRange): readonly XyzTileBand[] {
+  if (!Array.isArray(value) || value.length === 0) throw new InvalidArgumentError('XYZ bands must be a non-empty array');
+  const bands: XyzTileBand[] = [];
+  let previousMax = -Infinity;
+  for (let index = 0; index < value.length; index++) {
+    const label = `bands[${index}]`;
+    const band = clonePlainRecord(value[index], label);
+    assertFields(band, new Set(['url', 'minZoom', 'maxZoom', 'attributions']), label);
+    const url = requireNonEmptyString(band.url, `${label}.url`);
+    const range = normalizeTileZoomRange(band, label);
+    const min = range.minZoom ?? -Infinity;
+    const max = range.maxZoom ?? Infinity;
+    if (min < previousMax) throw new InvalidArgumentError(`${label}.minZoom must be at least bands[${index - 1}].maxZoom`);
+    if (max <= (group.minZoom ?? -Infinity) || min >= (group.maxZoom ?? Infinity)) {
+      throw new InvalidArgumentError(`${label}.minZoom/maxZoom falls outside the layer zoom range`);
+    }
+    const attributions = optionalAttributions(band, label);
+    bands.push({ url, ...range, ...(attributions === undefined ? {} : { attributions }) });
+    previousMax = max;
+  }
+  return bands;
 }
 
 function normalizePresentation(input: LayerPresentation): Readonly<LayerPresentation> {
@@ -377,12 +451,12 @@ function requireOwnership(value: Record<PropertyKey, unknown>, key: string): 'ex
   return ownership;
 }
 
-function optionalAttributions(value: Record<PropertyKey, unknown>): string | readonly string[] | undefined {
+function optionalAttributions(value: Record<PropertyKey, unknown>, label = 'Tile source'): string | readonly string[] | undefined {
   if (!hasOwn(value, 'attributions')) return undefined;
   const attributions = value.attributions;
-  if (typeof attributions === 'string') return requireNonEmptyString(attributions, 'Attribution');
-  if (!Array.isArray(attributions) || attributions.some((item) => typeof item !== 'string' || item.trim().length === 0)) {
-    throw new InvalidArgumentError('Attributions must be a string or string array');
+  if (typeof attributions === 'string') return requireNonEmptyString(attributions, `${label}.attributions`);
+  if (!Array.isArray(attributions) || Array.from(attributions).some((item) => typeof item !== 'string' || item.trim().length === 0)) {
+    throw new InvalidArgumentError(`${label}.attributions must be a string or string array`);
   }
   return Object.freeze([...attributions]);
 }

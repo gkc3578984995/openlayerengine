@@ -5,7 +5,7 @@ import { createCallbackImageTileSource, type LayerAdapter } from '../adapters/op
 import type { NativeRefRegistry } from '../adapters/openlayers/NativeRefRegistry.js';
 import { InvalidArgumentError } from '../core/errors.js';
 import type { CoreLayerSpec, CoreLayerState, LayerKind } from '../core/layer/types.js';
-import type { LayerManager } from '../core/layer/LayerManager.js';
+import { normalizeTilePreset, normalizeTileZoomRange, type LayerManager } from '../core/layer/LayerManager.js';
 import type { NativeRef } from '../core/native/types.js';
 import { constructLayerHandle, Layer } from './Layer.js';
 import type { LayerService, LayerState, PublicLayerSpec, TileUrlFunction } from './types.js';
@@ -200,39 +200,18 @@ export class LayerServiceImpl implements LayerService {
 
     if (kind !== 'tile') throw new InvalidArgumentError('Unknown layer kind');
     const preset = hasOwn(record, 'preset') ? record.preset : undefined;
-    if (preset === 'osm') {
-      assertKeys(record, new Set(['kind', 'id', 'visible', 'opacity', 'zIndex', 'preset']), 'OSM layer');
-      return { spec: { kind, id, ...presentation, source: { preset }, sourceOwnership: 'earth' } };
-    }
-    if (preset === 'compact-xyz') {
-      assertKeys(record, new Set(['kind', 'id', 'visible', 'opacity', 'zIndex', 'preset', 'baseUrl']), 'compact layer');
-      return {
-        spec: {
-          kind,
-          id,
-          ...presentation,
-          source: { preset, baseUrl: requireString(requireOwn(record, 'baseUrl'), 'Compact base URL') },
-          sourceOwnership: 'earth'
-        }
-      };
+    const range = normalizeTileZoomRange(record);
+    const tile = { kind, id, ...presentation, ...range } as const;
+    const commonKeys = ['kind', 'id', 'visible', 'opacity', 'zIndex', 'minZoom', 'maxZoom'];
+    if (preset !== undefined && !(preset === 'xyz' && hasOwn(record, 'tileUrlFunction'))) {
+      const sourceFields: Record<PropertyKey, unknown> = { ...record };
+      for (const key of commonKeys) delete sourceFields[key];
+      const source = normalizeTilePreset(sourceFields, range);
+      return { spec: { ...tile, source, sourceOwnership: 'earth' } };
     }
     if (preset === 'xyz') {
-      assertKeys(record, new Set(['kind', 'id', 'visible', 'opacity', 'zIndex', 'preset', 'url', 'tileUrlFunction', 'attributions']), 'XYZ layer');
-      const hasUrl = hasOwn(record, 'url');
-      const hasCallback = hasOwn(record, 'tileUrlFunction');
-      if (hasUrl === hasCallback) throw new InvalidArgumentError('XYZ requires exactly one of url or tileUrlFunction');
+      assertKeys(record, new Set([...commonKeys, 'preset', 'tileUrlFunction', 'attributions']), 'XYZ callback layer');
       const attributions = hasOwn(record, 'attributions') ? requireAttributions(record.attributions) : undefined;
-      if (hasUrl) {
-        return {
-          spec: {
-            kind,
-            id,
-            ...presentation,
-            source: { preset, url: requireString(record.url, 'XYZ URL'), ...(attributions === undefined ? {} : { attributions }) },
-            sourceOwnership: 'earth'
-          }
-        };
-      }
       const callback = record.tileUrlFunction;
       if (typeof callback !== 'function') throw new InvalidArgumentError('tileUrlFunction must be a function');
       const source = createCallbackImageTileSource(callback as TileUrlFunction, attributions);
@@ -248,19 +227,18 @@ export class LayerServiceImpl implements LayerService {
         throw error;
       }
       return {
-        spec: { kind, id, ...presentation, source: ref, sourceOwnership: 'earth' },
+        spec: { ...tile, source: ref, sourceOwnership: 'earth' },
         provisional: { kind: 'source', ref },
         internallyCreatedSource: source
       };
     }
 
-    if (preset !== undefined) throw new InvalidArgumentError('Unknown tile preset');
-    assertKeys(record, new Set(['kind', 'id', 'visible', 'opacity', 'zIndex', 'source', 'ownership']), 'custom tile layer');
+    assertKeys(record, new Set([...commonKeys, 'source', 'ownership']), 'custom tile layer');
     const source = requireOwn(record, 'source');
     if (!(source instanceof TileSource)) throw new InvalidArgumentError('Custom tile layer requires an OpenLayers TileSource');
     const ownership = hasOwn(record, 'ownership') ? requireOwnership(record.ownership) : 'external';
     const ref = this.#nativeRefs.registerProvisional('source', source);
-    return { spec: { kind, id, ...presentation, source: ref, sourceOwnership: ownership }, provisional: { kind: 'source', ref } };
+    return { spec: { ...tile, source: ref, sourceOwnership: ownership }, provisional: { kind: 'source', ref } };
   }
 
   /** 提交临时原生资源引用。 */

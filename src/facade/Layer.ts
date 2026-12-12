@@ -64,7 +64,7 @@ export class Layer {
     return this.state.kind;
   }
 
-  /** 当前图层是否可见。 */
+  /** 图层的显隐开关。瓦片图层的实际显示仍受视图缩放范围约束。 */
   get visible(): boolean {
     return this.state.visible;
   }
@@ -79,13 +79,13 @@ export class Layer {
     return this.state.zIndex;
   }
 
-  /** 供高级 OpenLayers 互操作使用的原生图层。 */
+  /** 供高级 OpenLayers 互操作使用的原生根图层。分段 XYZ 返回 LayerGroup。 */
   get olLayer(): BaseLayer {
     return currentStateOf(this).nativeLayer;
   }
 
   /**
-   * 更新图层状态。
+   * 更新图层的显隐、透明度或层级。分段 XYZ 的更新应用于整组。
    *
    * @param patch 需要修改的状态字段。
    *
@@ -99,7 +99,7 @@ export class Layer {
   }
 
   /**
-   * 显示图层。
+   * 打开图层的显隐开关。瓦片图层按当前视图缩放决定是否显示。
    *
    *
    * @example
@@ -112,7 +112,7 @@ export class Layer {
   }
 
   /**
-   * 隐藏图层。
+   * 隐藏图层。分段 XYZ 的所有影像随整组隐藏。
    *
    *
    * @example
@@ -125,7 +125,7 @@ export class Layer {
   }
 
   /**
-   * 从所属 Earth 中移除当前图层。
+   * 从所属 Earth 中移除当前图层。分段 XYZ 会一并移除各段。
    *
    *
    * @example

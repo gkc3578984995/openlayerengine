@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import Feature from 'ol/Feature.js';
 import Point from 'ol/geom/Point.js';
+import View from 'ol/View.js';
+import { inView } from 'ol/layer/Layer.js';
 import TileLayer from 'ol/layer/Tile.js';
 import LayerGroup from 'ol/layer/Group.js';
 import VectorLayer from 'ol/layer/Vector.js';
 import ImageTileSource from 'ol/source/ImageTile.js';
 import OSM from 'ol/source/OSM.js';
+import TileWMS from 'ol/source/TileWMS.js';
 import VectorSource from 'ol/source/Vector.js';
 import { describe, expect, it, vi } from 'vitest';
 import { compactTileUrl, LayerAdapter, wrapTileUrlFunction } from '../src/adapters/openlayers/LayerAdapter.js';
@@ -29,6 +32,118 @@ function setup(errorReporter = vi.fn()) {
 
 describe('LayerAdapter ownership', () => {
   coversCapabilities('layer-native-layer-access', 'layer-registration-lifecycle', 'public-ol-native-escape');
+
+  it('selects at most one band using view zoom, parent bounds and group visibility', () => {
+    const { adapter, map } = setup();
+    adapter.attach({
+      kind: 'tile',
+      id: 'imagery',
+      minZoom: -1,
+      maxZoom: 19,
+      visible: true,
+      opacity: 0.6,
+      sourceOwnership: 'earth',
+      source: {
+        preset: 'xyz',
+        bands: [
+          { maxZoom: 8, url: '/far/{z}/{x}/{y}', attributions: ['overview'] },
+          { minZoom: 10, maxZoom: 15, url: '/middle/{z}/{x}/{y}' },
+          { minZoom: 15, url: '/near/{z}/{x}/{y}' }
+        ]
+      }
+    });
+    const group = adapter.requireLayer('imagery') as LayerGroup;
+    expect(group).toBeInstanceOf(LayerGroup);
+    expect(map.getLayers().getArray()).toEqual([group]);
+    const children = group.getLayers().getArray() as TileLayer[];
+    expect(children[0].getSource()?.getAttributions()?.({} as never)).toEqual(['overview']);
+    const view = new View({ center: [0, 0], zoom: 0 });
+    const visible = (zoom: number) =>
+      group
+        .getLayerStatesArray()
+        .filter((state) => inView(state, { ...view.getState(), zoom }))
+        .map((state) => state.layer);
+    expect(visible(-1)).toEqual([]);
+    expect(visible(0)).toEqual([children[0]]);
+    expect(visible(8)).toEqual([children[0]]);
+    expect(visible(10)).toEqual([]);
+    expect(visible(10.1)).toEqual([children[1]]);
+    expect(visible(15)).toEqual([children[1]]);
+    expect(visible(15.1)).toEqual([children[2]]);
+    expect(visible(19)).toEqual([children[2]]);
+    expect(visible(19.1)).toEqual([]);
+    group.setVisible(false);
+    expect(visible(8)).toEqual([]);
+    group.setVisible(true);
+    expect(visible(8)).toEqual([children[0]]);
+    const owned = [group, ...children, ...children.map((layer) => layer.getSource()!)];
+    const disposals = owned.map((resource) => vi.spyOn(resource, 'dispose'));
+    group.on('removelayer', () => {
+      throw new Error('external listener failed');
+    });
+    adapter.detach('imagery');
+    adapter.destroy();
+    expect(disposals.map((spy) => spy.mock.calls.length)).toEqual(owned.map(() => 1));
+    expect(group.getLayers().getLength()).toBe(0);
+  });
+
+  it('releases every band on attach failure and allows a retry', () => {
+    const { adapter, map } = setup();
+    const spec = {
+      kind: 'tile',
+      id: 'bands',
+      visible: true,
+      opacity: 1,
+      sourceOwnership: 'earth',
+      source: {
+        preset: 'xyz',
+        bands: [
+          { url: '/a', maxZoom: 10 },
+          { url: '/b', minZoom: 10 }
+        ]
+      }
+    } as const;
+    const disposals: ReturnType<typeof vi.fn>[] = [];
+    vi.spyOn(map.getLayers(), 'push').mockImplementationOnce((layer) => {
+      const group = layer as LayerGroup;
+      for (const child of group.getLayers().getArray() as TileLayer[]) {
+        for (const resource of [child, child.getSource()!]) {
+          const disposed = vi.fn();
+          vi.spyOn(resource, 'dispose').mockImplementation(disposed);
+          disposals.push(disposed);
+        }
+      }
+      throw new Error('attach failed');
+    });
+    expect(() => adapter.attach(spec)).toThrow('attach failed');
+    expect(disposals.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1, 1]);
+    expect(() => adapter.attach(spec)).not.toThrow();
+    adapter.destroy();
+  });
+
+  it('passes WMS parameters to TileWMS and zoom bounds to its TileLayer', () => {
+    const { adapter } = setup();
+    adapter.attach({
+      kind: 'tile',
+      id: 'roads',
+      visible: true,
+      opacity: 1,
+      minZoom: 2.5,
+      maxZoom: 18,
+      sourceOwnership: 'earth',
+      source: { preset: 'tile-wms', url: '/wms', params: { LAYERS: 'roads', TILED: true }, serverType: 'geoserver', attributions: 'roads' }
+    });
+    const layer = adapter.requireLayer('roads') as TileLayer;
+    const source = layer.getSource() as TileWMS;
+    expect(layer.getMinZoom()).toBe(2.5);
+    expect(layer.getMaxZoom()).toBe(18);
+    expect(source).toBeInstanceOf(TileWMS);
+    expect(source.getParams()).toEqual({ LAYERS: 'roads', TILED: true });
+    expect(source.getAttributions()?.({} as never)).toEqual(['roads']);
+    const dispose = vi.spyOn(source, 'dispose');
+    adapter.destroy();
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
 
   it('detaches external native layers and disposes earth-owned native layers exactly once', () => {
     const { adapter, manager, map, refs } = setup();

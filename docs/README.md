@@ -7,6 +7,7 @@
 以下已批准文档共同构成当前 2.0 实现约束：
 
 - [Element Kernel 架构总纲](superpowers/specs/2026-07-13-v2-element-kernel-architecture-design.md)
+- [瓦片图层缩放范围、分段影像与原生底图接入](superpowers/specs/2026-12-11-v2-tile-zoom-and-native-basemaps-design.md)
 - [坐标转换与圆半径单位](superpowers/specs/2026-07-16-v2-coordinate-conversion-and-circle-radius-design.md)
 - [Draw / Edit / Transform 交互视觉](superpowers/specs/2026-07-16-v2-interaction-visual-design.md)
 - [动画效果内核](superpowers/specs/2026-07-17-v2-animation-effect-kernel-design.md)

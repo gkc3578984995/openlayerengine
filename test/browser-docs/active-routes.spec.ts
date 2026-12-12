@@ -68,6 +68,79 @@ test('三类 Layer 在地图与表格中可区分，并证明 external 解绑语
   await expect(example.locator('.el-table__body tbody tr')).toHaveCount(3);
 });
 
+test('分段影像在小数缩放边界切换瓦片像素和署名，显隐开关作用于整组', async ({ page }) => {
+  for (const [host, color] of [
+    ['tile.openstreetmap.org', 'red'],
+    ['server.arcgisonline.com', 'blue']
+  ]) {
+    await page.route(`https://${host}/**`, (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        headers: { 'access-control-allow-origin': '*' },
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="${color}"/></svg>`
+      })
+    );
+  }
+  await page.goto('/components/core/layers');
+  const demo = page.locator('#example-tile-zoom');
+  const mapCredits = demo.locator('.ol-attribution ul');
+  const centerPixel = () =>
+    demo.evaluate((root) => {
+      const canvas = root.querySelector<HTMLCanvasElement>('.ol-layer canvas');
+      if (!canvas) return [0, 0, 0, 0];
+      const pixel = canvas.getContext('2d')?.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data;
+      return pixel && Array.from(pixel);
+    });
+  await demo.scrollIntoViewIfNeeded();
+  await expect(mapCredits).toContainText('OpenStreetMap');
+  await expect(mapCredits).not.toContainText('Esri');
+  await expect.poll(centerPixel).toEqual([255, 0, 0, 255]);
+  await demo.getByRole('button', { name: '缩放到 10.1', exact: true }).click();
+  await expect(mapCredits).toContainText('Esri');
+  await expect(mapCredits).not.toContainText('OpenStreetMap');
+  await expect.poll(centerPixel).toEqual([0, 0, 255, 255]);
+  await demo.getByRole('button', { name: '隐藏图层', exact: true }).click();
+  await expect(mapCredits).not.toContainText('Esri');
+  await expect.poll(centerPixel).toEqual([0, 0, 0, 0]);
+  await demo.getByRole('button', { name: '显示图层', exact: true }).click();
+  await expect(mapCredits).toContainText('Esri');
+  await expect.poll(centerPixel).toEqual([0, 0, 255, 255]);
+  await demo.getByRole('button', { name: '缩放到 21', exact: true }).click();
+  await expect(mapCredits).not.toContainText('Esri');
+  await expect.poll(centerPixel).toEqual([0, 0, 0, 0]);
+  await demo.getByRole('button', { name: '仅近景影像', exact: true }).click();
+  await demo.getByRole('button', { name: '缩放到 10', exact: true }).click();
+  await expect(mapCredits).toHaveText('');
+  await expect.poll(centerPixel).toEqual([0, 0, 0, 0]);
+  await demo.getByRole('button', { name: '缩放到 20', exact: true }).click();
+  await expect(mapCredits).toContainText('Esri');
+  await expect.poll(centerPixel).toEqual([0, 0, 255, 255]);
+});
+
+test('分块 WMS 示例以 CORS 模式发送 GetMap 请求并渲染瓦片', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('ol-doc-theme', 'dark'));
+  const request = page.waitForRequest((item) => {
+    const url = new URL(item.url());
+    return url.pathname.endsWith('/fixtures/wms-tile.svg') && url.searchParams.get('REQUEST') === 'GetMap';
+  });
+  await page.goto('/components/core/layers');
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/u);
+  const demo = page.locator('#example-tile-wms');
+  await demo.scrollIntoViewIfNeeded();
+  const tile = await request;
+  expect(new URL(tile.url()).searchParams.get('LAYERS')).toBe('basemap:roads');
+  expect(await tile.headerValue('origin')).toBe(new URL(page.url()).origin);
+  await expect
+    .poll(() =>
+      demo.locator('.ol-layer canvas').evaluate((canvas: HTMLCanvasElement) => {
+        const pixel = canvas.getContext('2d')?.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data;
+        return pixel?.[3];
+      })
+    )
+    .toBe(255);
+});
+
 test('样式与路径线饰的完整 API 默认显示摘要，并按需展开详细定义', async ({ page }) => {
   const cases = [
     {

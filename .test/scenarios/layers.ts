@@ -62,6 +62,26 @@ export const layersScenario: ScenarioDefinition = {
       opacity: 0.6,
       zIndex: 3
     });
+    const bands = earth.layers.add({
+      kind: 'tile',
+      id: 'tile-xyz-bands',
+      preset: 'xyz',
+      maxZoom: 20,
+      bands: [
+        { maxZoom: 10, url: transparentTile },
+        { minZoom: 10, url: transparentTile.replace('eef4ff', 'd6f2df') }
+      ],
+      visible: false
+    });
+    const wms = earth.layers.add({
+      kind: 'tile',
+      id: 'tile-wms',
+      preset: 'tile-wms',
+      url: './wms',
+      params: { LAYERS: 'roads' },
+      serverType: 'geoserver',
+      visible: false
+    });
     const customExternal = earth.layers.add({
       kind: 'tile',
       id: 'tile-source-external',
@@ -118,7 +138,7 @@ export const layersScenario: ScenarioDefinition = {
     });
     context.render(earth);
 
-    const initialLayers = [vector, generated, osm, xyzUrl, xyzCallback, compact, customExternal, customEarth, nativeExternal, nativeEarth];
+    const initialLayers = [vector, generated, osm, xyzUrl, xyzCallback, compact, bands, wms, customExternal, customEarth, nativeExternal, nativeEarth];
     context.check(
       'LayerService.add() 已覆盖全部图层输入分支',
       initialLayers.every((layer) => earth.layers.get(layer.id) === layer)
@@ -135,6 +155,13 @@ export const layersScenario: ScenarioDefinition = {
     const opacity = context.number(presentation, '矢量图层透明度 opacity', 0.5, { min: 0, max: 1, step: 0.05 });
     const zIndex = context.number(presentation, '矢量图层层级 zIndex', 40, { step: 1 });
     const presentationActions = context.actions(presentation);
+    const showBand = (zoom: number) => {
+      if (!earth.layers.get(bands.id)) return;
+      bands.show();
+      earth.view.setZoom(zoom);
+    };
+    context.button(presentationActions, '显示分段远景（缩放 10）', () => showBand(10));
+    context.button(presentationActions, '显示分段近景（缩放 10.5）', () => showBand(10.5));
     context.button(presentationActions, '更新图层 Layer.update()', () => {
       vector.update({ visible: true, opacity: opacity.valueAsNumber, zIndex: zIndex.valueAsNumber });
       context.status('vector.state', vector.state);

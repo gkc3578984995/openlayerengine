@@ -39,11 +39,47 @@ import { ElementStore } from '../src/core/element/ElementStore.js';
 import { LayerManager } from '../src/core/layer/LayerManager.js';
 import type { PrintPlan } from '../src/core/print/types.js';
 import { ShapeRegistry } from '../src/core/shape/ShapeRegistry.js';
+import { LayerServiceImpl } from '../src/facade/LayerService.js';
 import type { AnimationManagerImpl } from '../src/services/animation/AnimationManager.js';
 import { identityShapeProjection } from './helpers/shapeProjection.js';
 import { testShapePresentation } from './helpers/shapePresentation.js';
 
 describe('PrintMapRenderer', () => {
+  it('captures only the XYZ band intersecting the print zoom under its public layer id', () => {
+    const view = new View({ center: [0, 0], zoom: 4 });
+    const map = fakeMap([], view);
+    const refs = new NativeRefRegistry();
+    const adapter = new LayerAdapter(map, refs);
+    const layers = new LayerManager(new ElementStore(new ShapeRegistry()), adapter);
+    const service = new LayerServiceImpl(layers, adapter, refs);
+    service.remove('default');
+    const layer = service.add({
+      id: 'imagery',
+      kind: 'tile',
+      preset: 'xyz',
+      bands: [
+        { maxZoom: 10, url: '/overview/{z}/{x}/{y}.jpg' },
+        { minZoom: 11, url: '/detail/{z}/{x}/{y}.jpg' }
+      ]
+    });
+    const renderer = new PrintMapRenderer(map, { layers, layerAdapter: adapter });
+    const children = (layer.olLayer as LayerGroup).getLayers().getArray() as TileLayer[];
+    for (const [zoom, expected] of [
+      [10, [children[0]!.getSource()]],
+      [11, []],
+      [11.5, [children[1]!.getSource()]]
+    ] as const) {
+      const snapshot = renderer.capture(plan(view.getResolutionForZoom(zoom)), { animations: 'base' });
+      expect(snapshot.layers).toHaveLength(1);
+      const printed = (snapshot.layers[0] as LayerGroup).getLayersArray();
+      expect(printed.filter((child) => child instanceof TileLayer).map((child) => child.getSource())).toEqual(expected);
+      snapshot.destroy();
+    }
+    renderer.destroy();
+    layers.destroy();
+    refs.destroy();
+  });
+
   it('keeps fractional CSS map dimensions while rounding final and draft backing pixels directly from millimeters', () => {
     const mapFrameMm = { x: 10, y: 10, width: 123.45, height: 67.89 };
     const resolution = 2.75;

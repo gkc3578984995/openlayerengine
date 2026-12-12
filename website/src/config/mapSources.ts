@@ -1,4 +1,4 @@
-import type { Earth, Layer, TileUrlFunction } from '@vrsim/earth-engine-ol';
+import type { Earth, Layer, TileLayerSpec, TileUrlFunction } from '@vrsim/earth-engine-ol';
 
 export type MapSourceName = 'vector' | 'satellite';
 
@@ -72,8 +72,9 @@ export const createTileUrl = (template: string, [z, x, y]: Parameters<TileUrlFun
   return template.split('{z}').join(String(z)).split('{x}').join(String(x)).split('{y}').join(String(y));
 };
 
-export const createConfiguredLayer = (earth: Earth, name: MapSourceName): Layer => {
-  const source = getMapSource(name);
+export const createConfiguredLayer = (earth: Earth, selection: MapSourceName | ((sources: Readonly<MapSources>) => TileLayerSpec)): Layer => {
+  if (typeof selection === 'function') return earth.layers.add(selection(mapSources));
+  const source = getMapSource(selection);
   return earth.layers.add({
     kind: 'tile',
     preset: 'xyz',

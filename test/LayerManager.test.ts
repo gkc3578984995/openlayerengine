@@ -42,6 +42,52 @@ class FakeLayerPort implements LayerPort {
   }
 }
 
+describe('瓦片缩放范围与分段契约', () => {
+  const tile = { kind: 'tile', id: 'base', visible: true, opacity: 1, sourceOwnership: 'earth' } as const;
+  it('在挂载前校验相邻、空档和根范围，并隔离调用方的数组', () => {
+    const { manager, port } = setup();
+    const bands = [
+      { url: 'a', maxZoom: 10 },
+      { url: 'b', minZoom: 10, maxZoom: 12 },
+      { url: 'c', minZoom: 14 }
+    ];
+    manager.add({ ...tile, minZoom: -2.5, maxZoom: 20, source: { preset: 'xyz', bands } });
+    bands[0].url = 'changed';
+    expect(port.attached.get('base')).toMatchObject({ minZoom: -2.5, maxZoom: 20, source: { bands: [{ url: 'a' }, { url: 'b' }, { url: 'c' }] } });
+    expect(manager.get('base')).toEqual(port.attached.get('base'));
+  });
+
+  it.each([
+    [[], {}, /bands/],
+    [
+      [
+        { url: 'a', maxZoom: 12 },
+        { url: 'b', minZoom: 10 }
+      ],
+      {},
+      /bands\[1\].*minZoom/
+    ],
+    [[{ url: 'a' }, { url: 'b' }], {}, /bands\[1\]/],
+    [[{ url: 'a', maxZoom: 10 }], { minZoom: 10 }, /bands\[0\]/],
+    [[{ url: 'a', minZoom: 4, maxZoom: 4 }], {}, /bands\[0\]/],
+    [[{ url: 'a', minZoom: undefined }], {}, /bands\[0\].*minZoom/]
+  ] as const)('拒绝无效分段 %#，并允许纠正后使用同一 ID', (bands, range, message) => {
+    const { manager, port } = setup();
+    expect(() => manager.add({ ...tile, ...range, source: { preset: 'xyz', bands } } as CoreLayerSpec)).toThrow(message);
+    expect(port.attached.size).toBe(0);
+    manager.add({ ...tile, source: { preset: 'xyz', bands: [{ url: 'single' }] } });
+  });
+
+  it('保留 WMS 参数快照并拒绝缺失的 LAYERS', () => {
+    const { manager } = setup();
+    const params = { LAYERS: 'roads', TILED: true };
+    expect(() => manager.add({ ...tile, source: { preset: 'tile-wms', url: '/wms', params: {} } } as CoreLayerSpec)).toThrow(/LAYERS/);
+    manager.add({ ...tile, source: { preset: 'tile-wms', url: '/wms', params, serverType: 'geoserver' } });
+    params.LAYERS = 'changed';
+    expect(manager.get('base')).toMatchObject({ source: { params: { LAYERS: 'roads', TILED: true } } });
+  });
+});
+
 function point(id: string, layerId: string, visible = true): ElementState {
   return {
     id,

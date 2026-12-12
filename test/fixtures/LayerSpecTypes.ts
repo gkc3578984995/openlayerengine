@@ -14,11 +14,33 @@ const valid: PublicLayerSpec[] = [
   { kind: 'tile', preset: 'compact-xyz', baseUrl: 'https://example.test/tiles' },
   { kind: 'tile', source: tileSource },
   { kind: 'tile', source: tileSource, ownership: 'earth' },
+  { kind: 'tile', preset: 'osm', minZoom: -1 },
+  {
+    kind: 'tile',
+    preset: 'xyz',
+    maxZoom: 12.5,
+    bands: [
+      { url: 'x', maxZoom: 10 },
+      { url: 'y', minZoom: 10, attributions: ['provider'] }
+    ]
+  },
+  { kind: 'tile', preset: 'tile-wms', url: '/wms', params: { LAYERS: 'roads', TILED: true }, serverType: 'geoserver', maxZoom: 12 },
+  { kind: 'tile', source: tileSource, minZoom: 0 },
   { kind: 'native', layer: new VectorLayer({ source: new VectorSource() }) },
   { kind: 'native', id: 'native', layer: new VectorLayer({ source: new VectorSource() }), ownership: 'earth' }
 ];
 
 void valid;
+
+// @ts-expect-error 分段与顶层地址互斥。
+const bandUrl: PublicLayerSpec = { kind: 'tile', preset: 'xyz', url: 'x', bands: [{ url: 'x' }] };
+// @ts-expect-error 分段署名位于对应的分段上。
+const bandAttribution: PublicLayerSpec = { kind: 'tile', preset: 'xyz', bands: [{ url: 'x' }], attributions: 'provider' };
+// @ts-expect-error WMS 参数需要 LAYERS。
+const wmsParams: PublicLayerSpec = { kind: 'tile', preset: 'tile-wms', url: '/wms', params: {} };
+// @ts-expect-error 省略缩放下界与显式传入 undefined 的含义不同。
+const undefinedZoom: PublicLayerSpec = { kind: 'tile', preset: 'osm', minZoom: undefined };
+void [bandUrl, bandAttribution, wmsParams, undefinedZoom];
 
 // @ts-expect-error native layers require a layer
 const missingNativeLayer: PublicLayerSpec = { kind: 'native' };

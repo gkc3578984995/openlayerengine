@@ -1,6 +1,7 @@
 {
   "vector": {
     "urlTemplate": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    "opacity": 1,
     "attributions": "<a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noopener\">© OpenStreetMap contributors</a>"
   },
   "satellite": {

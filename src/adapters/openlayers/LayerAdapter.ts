@@ -1,6 +1,6 @@
 import type Feature from 'ol/Feature.js';
 import type OlMap from 'ol/Map.js';
-import type Collection from 'ol/Collection.js';
+import Collection from 'ol/Collection.js';
 import type Geometry from 'ol/geom/Geometry.js';
 import BaseLayer from 'ol/layer/Base.js';
 import LayerGroup from 'ol/layer/Group.js';
@@ -9,9 +9,10 @@ import VectorLayer from 'ol/layer/Vector.js';
 import ImageTileSource, { type UrlGetter } from 'ol/source/ImageTile.js';
 import OSM from 'ol/source/OSM.js';
 import TileSource from 'ol/source/Tile.js';
+import TileWMS from 'ol/source/TileWMS.js';
 import VectorSource from 'ol/source/Vector.js';
 import { InvalidArgumentError, ObjectDisposedError } from '../../core/errors.js';
-import type { CoreLayerSpec, CoreLayerState, LayerOwnership, LayerPresentation, TileSourcePresetState } from '../../core/layer/types.js';
+import type { CoreLayerSpec, CoreLayerState, LayerOwnership, LayerPresentation, TileSourcePresetState, XyzTileBand } from '../../core/layer/types.js';
 import { isNativeRef } from '../../core/native/types.js';
 import { defaultErrorReporter, type ErrorReporter } from '../../core/ports/ErrorReporter.js';
 import type { LayerPort } from '../../core/ports/LayerPort.js';
@@ -34,6 +35,7 @@ interface AdapterRecord {
   readonly layer: BaseLayer;
   readonly layerOwned: boolean;
   readonly adapterCreatedLayer: boolean;
+  readonly releaseBands?: () => void;
   resourceOwnershipActive: boolean;
   readonly source?: TileSource | VectorFeatureSource;
   readonly sourceMode?: 'exclusive' | 'shared';
@@ -171,6 +173,7 @@ export class LayerAdapter implements LayerPort {
     }
 
     if (record.vectorSource !== undefined) this.#attempt(() => record.vectorSource?.clear(true), 'clear-vector-source');
+    record.releaseBands?.();
     if (record.layerOwned && (record.adapterCreatedLayer || record.resourceOwnershipActive)) this.#attempt(() => record.layer.dispose(), 'dispose-layer');
     this.#releaseSource(record);
   }
@@ -337,11 +340,11 @@ export class LayerAdapter implements LayerPort {
     }
 
     if (spec.kind === 'tile') {
-      const preset = !isNativeRef(spec.source);
-      const resourceOwnershipActive = preset || !this.#nativeRefs.isProvisional('source', spec.source as Parameters<NativeRefRegistry['isProvisional']>[1]);
-      const source = preset
-        ? createPresetSource(spec.source as TileSourcePresetState)
-        : this.#nativeRefs.require<TileSource>('source', spec.source as Parameters<NativeRefRegistry['require']>[1]);
+      const tileSource = spec.source;
+      const preset = !isNativeRef(tileSource);
+      if (preset && 'bands' in tileSource) return this.#prepareBands(spec, tileSource.bands);
+      const resourceOwnershipActive = preset || !this.#nativeRefs.isProvisional('source', tileSource);
+      const source = preset ? createPresetSource(tileSource) : this.#nativeRefs.require<TileSource>('source', tileSource);
       if (!(source instanceof TileSource)) {
         if (preset) this.#disposeRollback(source);
         throw new InvalidArgumentError('Custom tile source reference must resolve to an OpenLayers TileSource');
@@ -350,6 +353,8 @@ export class LayerAdapter implements LayerPort {
       try {
         const layer = new TileLayer({
           source,
+          minZoom: spec.minZoom,
+          maxZoom: spec.maxZoom,
           visible: spec.visible,
           opacity: spec.opacity,
           ...(spec.zIndex === undefined ? {} : { zIndex: spec.zIndex })
@@ -391,6 +396,54 @@ export class LayerAdapter implements LayerPort {
     const existing = this.#sharedSources.get(source);
     if (existing !== undefined && existing.ownership !== ownership) {
       throw new InvalidArgumentError('A custom tile source cannot mix external and earth ownership');
+    }
+  }
+
+  #prepareBands(spec: Extract<CoreLayerSpec, { kind: 'tile' }>, bands: readonly XyzTileBand[]): AdapterRecord {
+    const sources: TileSource[] = [];
+    const children: TileLayer[] = [];
+    const releaseChildren = () => {
+      for (const layer of children) this.#attempt(() => layer.dispose(), 'dispose-band-layer');
+      for (const source of sources) this.#attempt(() => source.dispose(), 'dispose-band-source');
+    };
+    try {
+      for (const band of bands) {
+        const { url, attributions } = band;
+        const source = createPresetSource({ preset: 'xyz', url, ...(attributions === undefined ? {} : { attributions }) });
+        sources.push(source);
+        children.push(new TileLayer({ source, minZoom: band.minZoom, maxZoom: band.maxZoom }));
+      }
+      const layer = new LayerGroup({
+        layers: children,
+        visible: spec.visible,
+        opacity: spec.opacity,
+        zIndex: spec.zIndex,
+        minZoom: spec.minZoom,
+        maxZoom: spec.maxZoom
+      });
+      return {
+        id: spec.id,
+        kind: 'tile',
+        layer,
+        layerOwned: true,
+        adapterCreatedLayer: true,
+        resourceOwnershipActive: true,
+        presentation: presentationOf(layer),
+        releaseBands: () => {
+          // LayerGroup 监听当前集合及子层；替换集合会解除这些监听，并保留调用方自行加入的资源。
+          const empty = new Collection<BaseLayer>();
+          const attached = layer.getLayers();
+          this.#attempt(() => layer.setLayers(empty), 'detach-band-layers');
+          if (layer.getLayers() === attached) {
+            // 集合逐项移除时，OL 先注销子层监听，再通知外部的 removelayer 监听器。
+            for (const child of attached.getArray().slice()) this.#attempt(() => attached.remove(child), 'detach-band-layer');
+          }
+          releaseChildren();
+        }
+      };
+    } catch (error) {
+      releaseChildren();
+      throw error;
     }
   }
 
@@ -475,6 +528,7 @@ export class LayerAdapter implements LayerPort {
 
   /** 回滚尚未挂载成功的图层和独占 Source。 */
   #rollbackPrepared(record: AdapterRecord): void {
+    record.releaseBands?.();
     if (record.adapterCreatedLayer) this.#disposeRollback(record.layer);
     if (record.sourceMode === 'exclusive' && record.source !== undefined) this.#disposeRollback(record.source);
   }
@@ -546,8 +600,17 @@ export function createCallbackImageTileSource(callback: PublicTileUrlFunction, a
 }
 
 /** 根据内置瓦片配置创建 Source。 */
-function createPresetSource(source: TileSourcePresetState): TileSource {
+function createPresetSource(source: Exclude<TileSourcePresetState, { bands: unknown }>): TileSource {
   if (source.preset === 'osm') return new OSM();
+  if (source.preset === 'tile-wms') {
+    return new TileWMS({
+      url: source.url,
+      crossOrigin: 'anonymous',
+      params: { ...source.params },
+      serverType: source.serverType,
+      attributions: typeof source.attributions === 'string' ? source.attributions : source.attributions?.slice()
+    });
+  }
   if (source.preset === 'xyz') {
     return new ImageTileSource({
       url: source.url,
